@@ -105,6 +105,7 @@ export class WorldEngine {
   public onPlayerHitJuice?: (ev: { relativeBearingDeg: number; isStorm: boolean; damage: number }) => void;
   public onPlayerFired?: (recoilStrength: number) => void;
   public onPlayerKillJuice?: (ev: { victimName: string; headshot: boolean; streak: number }) => void;
+  public onFloatingDamageNumber?: (ev: { screenX: number; screenY: number; damage: number; headshot: boolean; knocked: boolean }) => void;
   public onMatchEndSequence?: (summary: PlayerEliminationSummary, isVictory: boolean, stage: 'start' | 'summary') => void;
 
   private activeWeaponSlot: 'primary' | 'secondary' | 'sidearm' = 'primary';
@@ -219,6 +220,28 @@ export class WorldEngine {
     this.match.onSquadAlert = (msg, tone) => {
       this.onSquadAlert?.(msg, tone);
     };
+    this.match.onGlooWallBlockedShot = () => {
+      this.gameAudio.playGlooWallImpactThud();
+    };
+    this.match.onBulletWhizz = () => {
+      this.gameAudio.playBulletWhizz();
+    };
+    this.match.onWorldDamageNumber = (ev) => {
+      const proj = new THREE.Vector3(ev.x, ev.y, ev.z).project(this.veyraCamera.camera);
+      if (proj.z >= -1 && proj.z <= 1) {
+        const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
+        const h = typeof window !== 'undefined' ? window.innerHeight : 720;
+        const sx = (proj.x * 0.5 + 0.5) * w;
+        const sy = (-proj.y * 0.5 + 0.5) * h;
+        this.onFloatingDamageNumber?.({
+          screenX: sx,
+          screenY: sy,
+          damage: ev.damage,
+          headshot: ev.headshot,
+          knocked: ev.knocked
+        });
+      }
+    };
     this.match.onPlayerDamaged = (ev) => {
       if (!ev.isStorm) {
         this.gameAudio.playPlayerHitThud();
@@ -291,7 +314,7 @@ export class WorldEngine {
     this.chunkStreamer.update(0, 0, true);
     this.contentStreamer.update(0, 0, 0.016, true);
 
-    onProgress?.(100, 'VEYRA V9.0 — 400-Player Squad Battle Royale ready.');
+    onProgress?.(100, 'VEYRA V9.2 — Physical Gunfight & Gloo Shield Edition ready.');
     this.lastTime = performance.now();
     this.loop(this.lastTime);
   }
@@ -628,7 +651,10 @@ export class WorldEngine {
         const lockTarget = this.match.findAutoLockBodyTarget(
           this.veyraCamera.camera.position,
           this.controller.getAimDirection(),
-          this.physics
+          this.physics,
+          145,
+          0.42,
+          this.glooWalls
         );
         if (lockTarget) {
           this.currentAutoLockBodyPos = lockTarget.bodyWorldPos;
@@ -640,7 +666,9 @@ export class WorldEngine {
         dt,
         this.controller.getFeetPosition(),
         this.controller.getYawRad(),
-        this.controller.getLocomotionState()
+        this.controller.getLocomotionState(),
+        this.controller.getAdsBlend01(),
+        this.controller.getMouseSwayDelta()
       );
       if (firing) {
         this.fireEquippedWeapon();
@@ -649,19 +677,27 @@ export class WorldEngine {
       this.avatar.fpViewmodel.visible = false;
     }
 
-    // Step real 3D ballistic projectiles
+    // Step real 3D ballistic projectiles (with oriented 3D Gloo Wall shield test!)
     const impacts = this.ballistics.update(
       dt,
       this.physics,
       this.match.getBots(),
-      (botId, weaponId, hitZone, dist) =>
-        this.match.applyPlayerDamageToBot(botId, weaponId, hitZone, dist, this.physics, this.glooWalls)
+      (botId, weaponId, hitZone, dist, hitPos) =>
+        this.match.applyPlayerDamageToBot(botId, weaponId, hitZone, dist, this.physics, this.glooWalls, hitPos),
+      this.glooWalls
     );
     for (let i = 0; i < impacts.length; i++) {
       const imp = impacts[i];
-      if (imp.surface === 'bot_head' || imp.surface === 'bot_body') {
+      if (imp.surface === 'gloo_wall') {
+        this.gameAudio.playGlooWallImpactThud();
+      } else if (imp.surface === 'bot_head' || imp.surface === 'bot_body') {
         const isHead = imp.surface === 'bot_head';
+        const isKnock = Boolean(imp.knocked);
         this.onBotHitFeedback?.(imp);
+        // V9.2.0: Simultaneous 35ms camera micro-punch + helmet-crack DING on headshot/knockdown!
+        if (isHead || isKnock || imp.killed) {
+          this.controller.triggerHeadshotMicroPunch(Boolean(isKnock || imp.killed));
+        }
         if (imp.killed) {
           this.gameAudio.playKillConfirm(isHead);
           const hudNow = this.match.getHUDState();
@@ -670,6 +706,8 @@ export class WorldEngine {
             headshot: isHead,
             streak: Math.max(1, hudNow.playerKillStreak)
           });
+        } else if (isKnock) {
+          this.gameAudio.playHelmetCrackDing(true);
         } else {
           this.gameAudio.playHitMarker(isHead);
         }
@@ -867,9 +905,9 @@ export class WorldEngine {
     const res = this.ballistics.fire(muzzle, aimDir, this.controller.isAiming());
     if (res.fired && res.weapon) {
       this.avatar.triggerFire(res.recoilKick);
-      this.controller.applyRecoilKick(res.recoilKick);
+      // V9.2.0: Category-scaled real camera recoil kick + smooth settle-back
+      this.controller.applyRecoilKick(res.recoilKick, res.weapon.category);
       const heavy = res.weapon.category === 'Sniper' || res.weapon.category === 'Shotgun' || res.weapon.category === 'LMG';
-      this.controller.triggerCameraPunch(heavy ? 0.042 : 0.014);
       this.onPlayerFired?.(heavy ? 1.5 : 0.9);
       void this.weaponAudio.playEvent(res.weapon, 'fire', { environment: 'outdoor', distanceMeters: 0, occluded: false, suppressed: false, material: 'concrete' });
       return true;

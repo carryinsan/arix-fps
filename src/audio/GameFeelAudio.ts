@@ -1,5 +1,5 @@
 /**
- * VEYRA V8.0.0 — Procedural Web Audio Game-Feel & Atmosphere Engine:
+ * VEYRA V9.2.0 — Procedural Web Audio Game-Feel & Physical Gunfight Engine:
  * - Zero external audio asset dependencies; 100% synthesized via Web Audio API.
  * - Safe in headless/Vitest environments (gracefully no-ops if AudioContext unavailable).
  * - Handles:
@@ -8,6 +8,9 @@
  *   - Final 10 players heartbeat/tension pulse
  *   - Low-HP Panic Mode heartbeat (speeds up as HP drops below 50)
  *   - Body-hit thud, Kill confirm chime, loud metallic Headshot DING!
+ *   - V9.2.0: Sharp Bullet Whizz/Crack when enemy rounds pass within 3m of your head
+ *   - V9.2.0: Heavy Gloo Wall Impact Thud when absorbing enemy or player fire
+ *   - V9.2.0: Loud Helmet-Crack + Metallic DING on headshot & knockdown
  *   - Smart Gloo Wall snappy whoosh/boom & Defeat/Victory stingers
  */
 export type AudioMood = 'silent' | 'lobby' | 'plane' | 'skydive' | 'combat' | 'final10' | 'dead';
@@ -22,12 +25,15 @@ export class GameFeelAudio {
   private lobbyBeatTimer = 0;
   private lobbyStep = 0;
   private tensionTimer = 0;
+  private lastWhizzTime = 0;
+  private lastGlooThudTime = 0;
 
   // Continuous noise/drone nodes for plane & wind
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private planeGain: GainNode | null = null;
   private planeOsc: OscillatorNode | null = null;
+  private sharedNoiseBuf: AudioBuffer | null = null;
 
   private ensureContext(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
@@ -78,13 +84,15 @@ export class GameFeelAudio {
 
   private initContinuousLoops(ctx: AudioContext): void {
     try {
-      // 1. White noise buffer for rushing skydiving wind
+      // 1. White noise buffer for rushing skydiving wind & bullet whizz cracks
       const bufSize = ctx.sampleRate * 2;
       const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
       const data = noiseBuf.getChannelData(0);
       for (let i = 0; i < bufSize; i++) {
         data[i] = Math.random() * 2 - 1;
       }
+      this.sharedNoiseBuf = noiseBuf;
+
       const noiseSrc = ctx.createBufferSource();
       noiseSrc.buffer = noiseBuf;
       noiseSrc.loop = true;
@@ -182,7 +190,6 @@ export class GameFeelAudio {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Warm, energetic D-minor / F-major heroic progression
     const arp = [293.66, 349.23, 440.0, 523.25, 440.0, 349.23, 392.0, 440.0];
     const bass = [146.83, 146.83, 174.61, 174.61, 130.81, 130.81, 116.54, 130.81];
     const freq = arp[step % arp.length];
@@ -200,7 +207,6 @@ export class GameFeelAudio {
     osc.start(now);
     osc.stop(now + 0.38);
 
-    // Subtle warm bass on every 2nd step
     if (step % 2 === 0) {
       const bOsc = ctx.createOscillator();
       const bGain = ctx.createGain();
@@ -237,7 +243,6 @@ export class GameFeelAudio {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Double thump: "lub-dub"
     for (const [offset, fStart, fEnd, amp] of [
       [0, 68, 36, vol],
       [0.14, 58, 32, vol * 0.72]
@@ -274,42 +279,174 @@ export class GameFeelAudio {
     osc.stop(now + 0.17);
   }
 
-  /** Crisp hit tick (light) vs loud metallic DING! for headshot kills. */
+  /**
+   * V9.2.0: Sharp supersonic bullet whizz/crack when an enemy round flies within 3m of the player's head.
+   */
+  public playBulletWhizz(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (now - this.lastWhizzTime < 0.09) return;
+    this.lastWhizzTime = now;
+
+    // 1. Sharp high-frequency supersonic snap
+    if (this.sharedNoiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.sharedNoiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(3400, now);
+      bp.frequency.exponentialRampToValueAtTime(720, now + 0.13);
+      bp.Q.value = 3.2;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.24, now + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+      src.connect(bp);
+      bp.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now, Math.random() * 0.8, 0.16);
+    }
+
+    // 2. Doppler whistle sweep
+    const osc = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(2200, now);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.11);
+    gain2.gain.setValueAtTime(0.09, now);
+    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(gain2);
+    gain2.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  /**
+   * V9.2.0: Heavy crystalline impact thud when a Gloo Wall blocks an incoming bullet.
+   */
+  public playGlooWallImpactThud(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (now - this.lastGlooThudTime < 0.07) return;
+    this.lastGlooThudTime = now;
+
+    // Heavy low polymer-shield thump
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(185, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.14);
+    gain.gain.setValueAtTime(0.30, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+
+    // Crisp icy-glass crack overtone
+    const glass = ctx.createOscillator();
+    const gGain = ctx.createGain();
+    glass.type = 'sine';
+    glass.frequency.setValueAtTime(1420, now);
+    glass.frequency.exponentialRampToValueAtTime(760, now + 0.065);
+    gGain.gain.setValueAtTime(0.11, now);
+    gGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    glass.connect(gGain);
+    gGain.connect(ctx.destination);
+    glass.start(now);
+    glass.stop(now + 0.08);
+  }
+
+  /**
+   * V9.2.0: Loud helmet-crack + resonant metallic DING! on headshot or knockdown.
+   */
+  public playHelmetCrackDing(knockdown = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // 1. Sharp helmet shell crack (short filtered noise burst)
+    if (this.sharedNoiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.sharedNoiseBuf;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(2400, now);
+      hp.Q.value = 1.6;
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.28, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      src.connect(hp);
+      hp.connect(nGain);
+      nGain.connect(ctx.destination);
+      src.start(now, Math.random() * 0.5, 0.065);
+    }
+
+    // 2. Loud metallic DING bell harmonics
+    const freqs = knockdown ? [1567.98, 2349.32, 3135.96] : [1760, 2637.02];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t0 = now + idx * 0.018;
+      osc.frequency.setValueAtTime(f, t0);
+      gain.gain.setValueAtTime(knockdown ? 0.32 : 0.25, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + (knockdown ? 0.42 : 0.26));
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + (knockdown ? 0.45 : 0.28));
+    });
+  }
+
+  /** Crisp hit tick (light) vs loud metallic DING! for headshot hits. */
   public playHitMarker(headshot: boolean): void {
+    if (headshot) {
+      this.playHelmetCrackDing(false);
+      return;
+    }
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = headshot ? 'sine' : 'triangle';
-    osc.frequency.setValueAtTime(headshot ? 1620 : 880, now);
-    osc.frequency.exponentialRampToValueAtTime(headshot ? 2150 : 640, now + 0.06);
-    gain.gain.setValueAtTime(headshot ? 0.22 : 0.12, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (headshot ? 0.16 : 0.07));
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.06);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + (headshot ? 0.18 : 0.08));
+    osc.stop(now + 0.08);
   }
 
   /** Crisp, satisfying kill sound — with extra loud metallic DING! for headshots. */
   public playKillConfirm(headshot: boolean): void {
+    if (headshot) {
+      this.playHelmetCrackDing(true);
+      return;
+    }
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const freqs = headshot ? [1480, 2217, 2960] : [660, 990];
+    const freqs = [660, 990];
     freqs.forEach((f, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = headshot ? 'sine' : 'triangle';
-      const t0 = now + idx * (headshot ? 0.025 : 0.055);
+      osc.type = 'triangle';
+      const t0 = now + idx * 0.055;
       osc.frequency.setValueAtTime(f, t0);
-      gain.gain.setValueAtTime(headshot ? 0.28 : 0.18, t0);
-      gain.gain.exponentialRampToValueAtTime(0.001, t0 + (headshot ? 0.42 : 0.22));
+      gain.gain.setValueAtTime(0.20, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.22);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(t0);
-      osc.stop(t0 + (headshot ? 0.45 : 0.24));
+      osc.stop(t0 + 0.24);
     });
   }
 
@@ -319,7 +456,6 @@ export class GameFeelAudio {
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // 1. Sub-bass boom
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
@@ -332,7 +468,6 @@ export class GameFeelAudio {
     osc.start(now);
     osc.stop(now + 0.26);
 
-    // 2. Crisp icy whoosh
     const osc2 = ctx.createOscillator();
     const gain2 = ctx.createGain();
     osc2.type = 'sawtooth';

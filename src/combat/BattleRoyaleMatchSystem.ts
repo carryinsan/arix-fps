@@ -48,6 +48,14 @@ export interface BotCombatant {
   healCooldownSec: number;
   dyingTimer: number;
   deathDir: number;
+  // V9.2.0 Physical Gunfight reactions & movement
+  flinchTimer: number;
+  hitFlashTimer: number;
+  muzzleFlashTimer: number;
+  jumpOffsetY: number;
+  jumpVelY: number;
+  jumpCooldownSec: number;
+  crouching: boolean;
   /** Dynamically bound from the 48-rig GPU pool when within 180m (null when far). */
   mesh: THREE.Group | null;
 }
@@ -232,11 +240,28 @@ function makeSeededRng(seed: number): () => number {
   };
 }
 
+export interface WorldDamageNumberEvent {
+  x: number;
+  y: number;
+  z: number;
+  damage: number;
+  headshot: boolean;
+  knocked: boolean;
+  killed: boolean;
+}
+
 interface PooledBotRig {
   group: THREE.Group;
   bodyMesh: THREE.Mesh;
   legsMesh: THREE.Mesh;
+  muzzleFlashMesh: THREE.Mesh;
   assignedBotId: string | null;
+}
+
+interface BotTracerBeam {
+  mesh: THREE.Mesh;
+  age: number;
+  maxAge: number;
 }
 
 /**
@@ -253,6 +278,9 @@ export class BattleRoyaleMatchSystem {
   public readonly planeGroup = new THREE.Group();
   public onPlayerDamaged?: (ev: PlayerDamagedEvent) => void;
   public onSquadAlert?: (msg: string, tone: 'info' | 'warn' | 'good') => void;
+  public onGlooWallBlockedShot?: () => void;
+  public onBulletWhizz?: () => void;
+  public onWorldDamageNumber?: (ev: WorldDamageNumberEvent) => void;
 
   private readonly bots: BotCombatant[] = [];
   private readonly squads: SquadRecord[] = [];
@@ -304,9 +332,11 @@ export class BattleRoyaleMatchSystem {
   private medkitsLeft = 3;
   private readonly safeZoneWallMesh: THREE.Mesh;
 
-  // Death crates & puffs
+  // Death crates, puffs & V9.2.0 enemy tracers / muzzle lights
   private readonly deathCrates: Array<{ id: string; mesh: THREE.Mesh; x: number; y: number; z: number; age: number; looted: boolean }> = [];
   private readonly deathPuffs: Array<{ mesh: THREE.Mesh; age: number; maxAge: number }> = [];
+  private readonly botTracers: BotTracerBeam[] = [];
+  private readonly botMuzzleLights: Array<{ light: THREE.PointLight; timer: number }> = [];
   private readonly killFeed: KillFeedEvent[] = [];
 
   // LOD timers
@@ -334,6 +364,11 @@ export class BattleRoyaleMatchSystem {
   private readonly deathPuffMat = new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.85 });
   private readonly tokenGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.14, 12);
   private readonly tokenMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.7, metalness: 0.7, roughness: 0.25 });
+  private readonly hitFlashMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  private readonly botMuzzleGeo = new THREE.OctahedronGeometry(0.22, 0);
+  private readonly botMuzzleMat = new THREE.MeshBasicMaterial({ color: 0xff9f1c, transparent: true, opacity: 0.95 });
+  private readonly botTracerGeo = new THREE.BoxGeometry(0.06, 0.06, 1.0);
+  private readonly botTracerMat = new THREE.MeshBasicMaterial({ color: 0xffb703, transparent: true, opacity: 0.92 });
 
   constructor() {
     this.group.name = 'veyra_br_match_group';
@@ -376,9 +411,19 @@ export class BattleRoyaleMatchSystem {
       gun.position.set(0.32, 1.30, 0.40);
       grp.add(gun);
 
+      const muzzleFlashMesh = new THREE.Mesh(this.botMuzzleGeo, this.botMuzzleMat);
+      muzzleFlashMesh.position.set(0.32, 1.32, 0.82);
+      muzzleFlashMesh.visible = false;
+      grp.add(muzzleFlashMesh);
+
       grp.visible = false;
       this.group.add(grp);
-      this.rigPool.push({ group: grp, bodyMesh, legsMesh, assignedBotId: null });
+      this.rigPool.push({ group: grp, bodyMesh, legsMesh, muzzleFlashMesh, assignedBotId: null });
+    }
+    for (let i = 0; i < 6; i++) {
+      const light = new THREE.PointLight(0xff9f1c, 0, 12, 2);
+      this.group.add(light);
+      this.botMuzzleLights.push({ light, timer: 0 });
     }
   }
 
@@ -653,6 +698,13 @@ export class BattleRoyaleMatchSystem {
           healCooldownSec: 0,
           dyingTimer: 0,
           deathDir: rng() > 0.5 ? 1 : -1,
+          flinchTimer: 0,
+          hitFlashTimer: 0,
+          muzzleFlashTimer: 0,
+          jumpOffsetY: 0,
+          jumpVelY: 0,
+          jumpCooldownSec: 0,
+          crouching: false,
           mesh: null
         });
       }
@@ -871,28 +923,33 @@ export class BattleRoyaleMatchSystem {
     hitZone: 'head' | 'body',
     distanceMeters: number,
     physics: PhysicsWorld,
-    glooWalls: GlooWallSystem
-  ): { applied: boolean; killed: boolean; damage: number; remainingHp: number; botName: string; streak: number } {
+    glooWalls: GlooWallSystem,
+    hitWorldPos?: { x: number; y: number; z: number }
+  ): { applied: boolean; killed: boolean; knocked: boolean; damage: number; remainingHp: number; botName: string; streak: number } {
     const bot = this.bots.find((b) => b.id === botId);
     const weapon = getWeaponById(weaponId);
     if (!bot || !bot.alive || bot.isTeammate || !weapon) {
-      return { applied: false, killed: false, damage: 0, remainingHp: 0, botName: '', streak: 0 };
+      return { applied: false, killed: false, knocked: false, damage: 0, remainingHp: 0, botName: '', streak: 0 };
     }
 
     const dmg = computeRealWeaponDamage(weapon, hitZone, distanceMeters);
     bot.hp = Math.max(0, bot.hp - dmg);
     this.playerDamage += dmg;
 
+    // V9.2.0: Immediate physical hit-flinch (0.12s) + brief white hit-flash (0.10s)
+    bot.flinchTimer = 0.12;
+    bot.hitFlashTimer = 0.10;
+
     let killed = false;
+    let knocked = false;
     if (bot.hp <= 0) {
       if (bot.state === 'alive' && this.hasStandingSquadmate(bot.squadId, bot.id)) {
-        // Knock down enemy!
         bot.state = 'knocked';
         bot.hp = 100;
         bot.bleedoutSec = KNOCKED_BLEEDOUT_SEC;
+        knocked = true;
         this.onSquadAlert?.(`Enemy Knocked: ${bot.name}! Push!`, 'info');
       } else {
-        // Eliminate bot (or finish knocked bot)
         this.eliminateBot(bot, 'YOU', weapon.name, hitZone === 'head', true);
         killed = true;
       }
@@ -922,7 +979,23 @@ export class BattleRoyaleMatchSystem {
       }
     }
 
-    return { applied: true, killed, damage: dmg, remainingHp: bot.hp, botName: bot.name, streak: killed ? this.playerKillStreak : 0 };
+    // V9.2.0: Emit 3D floating damage number right above the exact hit spot!
+    const numPos = hitWorldPos ?? {
+      x: bot.x,
+      y: bot.y + (hitZone === 'head' ? 2.18 : 1.35),
+      z: bot.z
+    };
+    this.onWorldDamageNumber?.({
+      x: numPos.x,
+      y: numPos.y,
+      z: numPos.z,
+      damage: dmg,
+      headshot: hitZone === 'head',
+      knocked,
+      killed
+    });
+
+    return { applied: true, killed, knocked, damage: dmg, remainingHp: bot.hp, botName: bot.name, streak: killed ? this.playerKillStreak : 0 };
   }
 
   private hasStandingSquadmate(squadId: number, excludeId: string): boolean {
@@ -1021,7 +1094,8 @@ export class BattleRoyaleMatchSystem {
     aimDir: THREE.Vector3,
     physics: PhysicsWorld,
     maxDist = 145,
-    maxAngleRad = 0.42
+    maxAngleRad = 0.42,
+    glooWalls?: GlooWallSystem
   ): { bot: BotCombatant; bodyWorldPos: THREE.Vector3 } | null {
     let best: { bot: BotCombatant; bodyWorldPos: THREE.Vector3; score: number } | null = null;
     const toTarget = new THREE.Vector3();
@@ -1037,6 +1111,7 @@ export class BattleRoyaleMatchSystem {
       toTarget.divideScalar(dist);
       const dot = aimDir.dot(toTarget);
       if (dot < Math.cos(maxAngleRad)) continue;
+      if (glooWalls?.hitTestSegment(eyePos, bodyPos)) continue;
       if (this.isSegmentOccluded(eyePos, bodyPos, physics)) continue;
 
       const angle = Math.acos(Math.max(-1, Math.min(1, dot)));
@@ -1404,6 +1479,19 @@ export class BattleRoyaleMatchSystem {
     bot.fireCooldownSec = Math.max(0, bot.fireCooldownSec - dt);
     bot.glooCooldownSec = Math.max(0, bot.glooCooldownSec - dt);
     bot.healCooldownSec = Math.max(0, bot.healCooldownSec - dt);
+    bot.flinchTimer = Math.max(0, bot.flinchTimer - dt);
+    bot.hitFlashTimer = Math.max(0, bot.hitFlashTimer - dt);
+    bot.muzzleFlashTimer = Math.max(0, bot.muzzleFlashTimer - dt);
+    bot.jumpCooldownSec = Math.max(0, bot.jumpCooldownSec - dt);
+    if (bot.jumpOffsetY > 0 || bot.jumpVelY > 0) {
+      bot.jumpVelY -= 19.5 * dt;
+      bot.jumpOffsetY += bot.jumpVelY * dt;
+      if (bot.jumpOffsetY <= 0) {
+        bot.jumpOffsetY = 0;
+        bot.jumpVelY = 0;
+      }
+    }
+    bot.crouching = false;
     bot.strafeTimer -= dt;
     if (bot.strafeTimer <= 0) {
       bot.strafeDir = -bot.strafeDir;
@@ -1513,38 +1601,49 @@ export class BattleRoyaleMatchSystem {
         const safeDist = Math.max(0.1, nearestEnemy.dist);
         bot.yaw = Math.atan2(-dx, -dz);
 
-        const from = new THREE.Vector3(bot.x, bot.y + 1.45, bot.z);
+        const from = new THREE.Vector3(bot.x, bot.y + 1.45 + bot.jumpOffsetY, bot.z);
         const to = new THREE.Vector3(nearestEnemy.x, nearestEnemy.y + 1.15, nearestEnemy.z);
-        const blocked = isCloseTier ? this.isSegmentOccluded(from, to, physics) : false;
+        // V9.2.0 CRITICAL FIX: ALWAYS check oriented 3D Gloo Wall shield for BOTH Close AND Medium bots!
+        const glooHit = glooWalls.hitTestSegment(from, to);
+        const worldBlocked = this.isSegmentOccluded(from, to, physics);
+        const blocked = glooHit !== null || worldBlocked;
 
-        // Pro Tactical Movement:
-        // - If blocked by a Gloo Wall / cover -> flank laterally around it to get a clean angle!
-        // - If enemy is knocked or low HP (< 95) -> aggressively rush & finish!
-        // - Otherwise -> high-speed pro jiggle-strafe + maintain optimal combat range (22-55m)
+        // V9.2.0 Close-Range & Tactical Movement:
+        // - Crouch-peek when firing at medium/long range (> 45m)
+        // - Jump-shot + strafe in close-range SMG/Shotgun duels (< 24m)
+        // - Pop out laterally around Gloo Walls / cover mid-fight
+        const wpnPeek = getWeaponById(bot.weaponId);
+        const isCloseRangeGun = wpnPeek?.category === 'SMG' || wpnPeek?.category === 'Shotgun' || safeDist < 22;
+        if (!blocked && safeDist > 45 && bot.burstShotsLeft > 1) {
+          bot.crouching = true;
+        }
+        if (isCloseTier && !blocked && isCloseRangeGun && safeDist < 24 && bot.jumpOffsetY === 0 && bot.jumpCooldownSec <= 0 && Math.random() < dt * 1.4) {
+          bot.jumpVelY = 6.2;
+          bot.jumpCooldownSec = 1.65;
+        }
+
         const enemyIsKnocked = nearestEnemy.botRef?.state === 'knocked' || (nearestEnemy.kind === 'player' && this.playerState === 'knocked');
         const shouldRush = enemyIsKnocked || nearestEnemy.hp < 95 || safeDist > 68;
-        const strafeSpeed = isPro ? 5.6 : bot.tier === 'normal_advanced' ? 4.6 : 3.2;
+        const strafeSpeed = isPro ? 5.8 : bot.tier === 'normal_advanced' ? 4.8 : 3.2;
 
         if (outsideZone && safeDist > 26) {
-          // Fight while rotating into Safe Zone!
           const zdx = this.safeZoneCenter.x - bot.x;
           const zdz = this.safeZoneCenter.y - bot.z;
           const zd = Math.max(1, Math.hypot(zdx, zdz));
           bot.x += (zdx / zd) * bot.speed * dt;
           bot.z += (zdz / zd) * bot.speed * dt;
         } else if (blocked) {
-          // Smart lateral flank around obstacle/Gloo Wall
+          // Pop out laterally around Gloo Wall / obstacle to peek & shoot!
           const sideX = Math.cos(bot.yaw) * bot.flankSign;
           const sideZ = -Math.sin(bot.yaw) * bot.flankSign;
-          bot.x += (sideX * 0.85 + (dx / safeDist) * 0.45) * bot.speed * dt;
-          bot.z += (sideZ * 0.85 + (dz / safeDist) * 0.45) * bot.speed * dt;
+          bot.x += (sideX * 0.96 + (dx / safeDist) * 0.35) * bot.speed * 1.05 * dt;
+          bot.z += (sideZ * 0.96 + (dz / safeDist) * 0.35) * bot.speed * 1.05 * dt;
         } else if (shouldRush && safeDist > 10) {
-          const sideX = Math.cos(bot.yaw) * bot.strafeDir * 0.35;
-          const sideZ = -Math.sin(bot.yaw) * bot.strafeDir * 0.35;
+          const sideX = Math.cos(bot.yaw) * bot.strafeDir * 0.42;
+          const sideZ = -Math.sin(bot.yaw) * bot.strafeDir * 0.42;
           bot.x += ((dx / safeDist) * 0.92 + sideX) * bot.speed * 1.06 * dt;
           bot.z += ((dz / safeDist) * 0.92 + sideZ) * bot.speed * 1.06 * dt;
-        } else {
-          // High-skill jiggle-strafe + slight spacing adjustment
+        } else if (!bot.crouching) {
           const pushSign = safeDist < 14 ? -0.35 : safeDist > 48 ? 0.35 : 0;
           bot.x += (Math.cos(bot.yaw) * bot.strafeDir * strafeSpeed + (dx / safeDist) * pushSign * bot.speed) * dt;
           bot.z += (-Math.sin(bot.yaw) * bot.strafeDir * strafeSpeed + (dz / safeDist) * pushSign * bot.speed) * dt;
@@ -1564,11 +1663,40 @@ export class BattleRoyaleMatchSystem {
               bot.fireCooldownSec = isPro ? 0.13 : 0.16;
             }
 
-            if (!blocked) {
-              // Pro-player accuracy (smarter & deadlier than casual bots!)
+            // V9.2.0: If a Gloo Wall intercepts the shot, trigger shield flash/cracks/sparks + thud + tracer, ZERO damage!
+            if (glooHit) {
+              glooWalls.triggerWallImpact(glooHit.wall, glooHit.point);
+              if (nearestEnemy.kind === 'player' || isCloseTier) {
+                this.onGlooWallBlockedShot?.();
+              }
+              if (isCloseTier) {
+                this.triggerBotMuzzleAndTracer(bot, from, glooHit.point);
+              }
+            } else if (!blocked) {
               const baseAcc = isPro ? 0.58 : bot.tier === 'normal_advanced' ? 0.46 : 0.24;
               const hitChance = baseAcc * Math.max(0.32, 1 - safeDist / 215);
-              if (Math.random() < hitChance) {
+              const didHit = Math.random() < hitChance;
+
+              // V9.2.0: Visible muzzle flash + glowing orange/yellow bullet tracer for nearby bots
+              if (isCloseTier) {
+                const tracerEnd = didHit
+                  ? to
+                  : new THREE.Vector3(
+                      to.x + (Math.random() - 0.5) * 3.4,
+                      to.y + (Math.random() - 0.5) * 1.4,
+                      to.z + (Math.random() - 0.5) * 3.4
+                    );
+                this.triggerBotMuzzleAndTracer(bot, from, tracerEnd);
+                // Bullet whizz/crack sound when a near-miss flies within 3m of the player's head!
+                if (!didHit && nearestEnemy.kind === 'player') {
+                  const headPos = new THREE.Vector3(playerPos.x, playerPos.y + 1.55, playerPos.z);
+                  if (this.pointToSegmentDist(headPos, from, tracerEnd) <= 3.0) {
+                    this.onBulletWhizz?.();
+                  }
+                }
+              }
+
+              if (didHit) {
                 const hsChance = isPro ? 0.24 : bot.tier === 'normal_advanced' ? 0.15 : 0.06;
                 const zone: 'head' | 'body' = Math.random() < hsChance ? 'head' : 'body';
                 const dmg = computeRealWeaponDamage(wpn, zone, safeDist);
@@ -1580,6 +1708,8 @@ export class BattleRoyaleMatchSystem {
                 } else if (nearestEnemy.botRef && nearestEnemy.botRef.alive) {
                   const v = nearestEnemy.botRef;
                   v.hp = Math.max(0, v.hp - dmg);
+                  v.flinchTimer = 0.12;
+                  v.hitFlashTimer = 0.09;
                   bot.damageDealt += dmg;
                   // Victim snaps back & deploys defensive Smart Gloo Wall!
                   if (v.hp > 0 && v.state === 'alive' && isCloseTier && v.glooWallsLeft > 0 && v.glooCooldownSec <= 0) {
@@ -1681,9 +1811,11 @@ export class BattleRoyaleMatchSystem {
       bot.y = physics.sampleHardFloor(bot.x, bot.z);
     }
     if (bot.mesh) {
-      bot.mesh.position.set(bot.x, bot.y, bot.z);
+      const flinchTilt = bot.flinchTimer > 0 ? -(bot.flinchTimer / 0.12) * 0.30 : 0;
+      bot.mesh.position.set(bot.x, bot.y + bot.jumpOffsetY, bot.z);
       bot.mesh.rotation.y = bot.yaw + Math.PI;
-      bot.mesh.rotation.x = 0;
+      bot.mesh.rotation.x = flinchTilt;
+      bot.mesh.scale.set(1, bot.crouching ? 0.76 : 1, 1);
     }
   }
 
@@ -1811,13 +1943,16 @@ export class BattleRoyaleMatchSystem {
         : bot.tier === 'normal_advanced'
         ? this.normMat
         : this.noobMat;
-      rig.bodyMesh.material = mat;
-      rig.legsMesh.material = mat;
+      const activeMat = bot.hitFlashTimer > 0 ? this.hitFlashMat : mat;
+      rig.bodyMesh.material = activeMat;
+      rig.legsMesh.material = activeMat;
+      rig.muzzleFlashMesh.visible = bot.muzzleFlashTimer > 0;
       rig.group.visible = true;
-      rig.group.position.set(bot.x, bot.state === 'knocked' ? bot.y - 0.45 : bot.y, bot.z);
+      rig.group.position.set(bot.x, bot.state === 'knocked' ? bot.y - 0.55 : bot.y + bot.jumpOffsetY, bot.z);
       rig.group.rotation.y = bot.yaw + Math.PI;
-      rig.group.rotation.x = bot.state === 'knocked' ? Math.PI * 0.35 : 0;
+      rig.group.rotation.x = bot.state === 'knocked' ? 0.72 : (bot.flinchTimer > 0 ? -(bot.flinchTimer / 0.12) * 0.30 : 0);
       rig.group.rotation.z = 0;
+      rig.group.scale.set(1, bot.state === 'knocked' ? 0.68 : bot.crouching ? 0.76 : 1, 1);
       bot.mesh = rig.group;
     }
   }
@@ -2005,7 +2140,81 @@ export class BattleRoyaleMatchSystem {
     };
   }
 
+  private triggerBotMuzzleAndTracer(bot: BotCombatant, from: THREE.Vector3, to: THREE.Vector3): void {
+    bot.muzzleFlashTimer = 0.065;
+    // Brief 3D orange muzzle light from reusable pool
+    const slot = this.botMuzzleLights.find((l) => l.timer <= 0) ?? this.botMuzzleLights[0];
+    if (slot) {
+      slot.light.position.copy(from);
+      slot.light.intensity = 4.2;
+      slot.timer = 0.06;
+    }
+    // Glowing orange/yellow bullet tracer beam
+    const len = Math.max(0.5, from.distanceTo(to));
+    const beam = new THREE.Mesh(this.botTracerGeo, this.botTracerMat);
+    beam.scale.set(1, 1, Math.min(len, 42));
+    beam.position.lerpVectors(from, to, 0.5);
+    beam.lookAt(to);
+    this.group.add(beam);
+    this.botTracers.push({ mesh: beam, age: 0, maxAge: 0.095 });
+    if (this.botTracers.length > 40) {
+      const oldest = this.botTracers.shift();
+      if (oldest) this.group.remove(oldest.mesh);
+    }
+  }
+
+  private pointToSegmentDist(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): number {
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const abz = b.z - a.z;
+    const lenSq = abx * abx + aby * aby + abz * abz;
+    if (lenSq < 1e-6) return p.distanceTo(a);
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * abx + (p.y - a.y) * aby + (p.z - a.z) * abz) / lenSq));
+    const cx = a.x + abx * t;
+    const cy = a.y + aby * t;
+    const cz = a.z + abz * t;
+    return Math.hypot(p.x - cx, p.y - cy, p.z - cz);
+  }
+
   private updateDeathFX(dt: number, playerPos: { x: number; y: number; z: number }): void {
+    // V9.2.0: Sync per-frame bot muzzle flash stars, hit-flash material swaps & muzzle lights
+    for (let i = 0; i < this.rigPool.length; i++) {
+      const rig = this.rigPool[i];
+      if (!rig.assignedBotId) continue;
+      const bot = this.bots.find((b) => b.id === rig.assignedBotId);
+      if (!bot) continue;
+      rig.muzzleFlashMesh.visible = bot.muzzleFlashTimer > 0;
+      if (bot.muzzleFlashTimer > 0) {
+        rig.muzzleFlashMesh.rotation.z += dt * 28;
+      }
+      const baseMat = bot.isTeammate
+        ? this.allyMat
+        : bot.tier === 'advanced'
+        ? this.advMat
+        : bot.tier === 'normal_advanced'
+        ? this.normMat
+        : this.noobMat;
+      const desiredMat = bot.hitFlashTimer > 0 ? this.hitFlashMat : baseMat;
+      if (rig.bodyMesh.material !== desiredMat) {
+        rig.bodyMesh.material = desiredMat;
+        rig.legsMesh.material = desiredMat;
+      }
+    }
+    for (let i = 0; i < this.botMuzzleLights.length; i++) {
+      const ml = this.botMuzzleLights[i];
+      if (ml.timer > 0) {
+        ml.timer = Math.max(0, ml.timer - dt);
+        ml.light.intensity = (ml.timer / 0.06) * 4.2;
+      }
+    }
+    for (let i = this.botTracers.length - 1; i >= 0; i--) {
+      const tr = this.botTracers[i];
+      tr.age += dt;
+      if (tr.age >= tr.maxAge) {
+        this.group.remove(tr.mesh);
+        this.botTracers.splice(i, 1);
+      }
+    }
     for (let i = 0; i < this.bots.length; i++) {
       const b = this.bots[i];
       if (!b.alive && b.dyingTimer > 0) {
@@ -2063,6 +2272,8 @@ export class BattleRoyaleMatchSystem {
     this.deathCrates.length = 0;
     for (const p of this.deathPuffs) this.group.remove(p.mesh);
     this.deathPuffs.length = 0;
+    for (const tr of this.botTracers) this.group.remove(tr.mesh);
+    this.botTracers.length = 0;
   }
 
   public dispose(): void {
@@ -2087,5 +2298,10 @@ export class BattleRoyaleMatchSystem {
     this.deathPuffMat.dispose();
     this.tokenGeo.dispose();
     this.tokenMat.dispose();
+    this.hitFlashMat.dispose();
+    this.botMuzzleGeo.dispose();
+    this.botMuzzleMat.dispose();
+    this.botTracerGeo.dispose();
+    this.botTracerMat.dispose();
   }
 }

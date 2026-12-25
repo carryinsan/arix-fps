@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   BOT_MESH_POOL_SIZE,
@@ -228,6 +229,97 @@ describe('VEYRA V9.0 — 400-Player Squad Battle Royale, 3-Tier LOD, 48-Rig Pool
     }
     expect(outsideFarBot.alive).toBe(false);
     expect(outsideFarBot.state).toBe('dead');
+
+    match.dispose();
+    glooWalls.dispose();
+    physics.dispose();
+  });
+
+  it('V9.2.0: blocks ALL enemy bot shots (Close & Medium LOD) behind a deployed Gloo Wall with ZERO damage, wall flash/cracks, and hit-flinch/3D damage numbers', async () => {
+    const heightmap = new VeyraHeightmap();
+    const physics = new PhysicsWorld(heightmap);
+    await physics.init();
+    const glooWalls = new GlooWallSystem();
+    const match = new BattleRoyaleMatchSystem();
+
+    match.startMatch(physics, glooWalls, 9201);
+    match.jumpFromPlane();
+    for (let i = 0; i < 400; i++) {
+      const step = match.update(0.08, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+      if (step.landedPos) break;
+    }
+
+    const px = 0;
+    const pz = 0;
+    const py = physics.sampleHardFloor(px, pz);
+
+    // Deploy a Smart Gloo Wall directly in front of the player facing North (-Z, yaw = 0)
+    const wall = glooWalls.deploySmartWall('player', px, pz, 0, physics, 3.0);
+    expect(glooWalls.getWalls().length).toBe(1);
+
+    // Oriented segment test: bullet from (0, py+1.5, -25) to player (0, py+1.15, 0) MUST hit the Gloo Wall!
+    const segHit = glooWalls.hitTestSegment(
+      new THREE.Vector3(0, py + 1.5, -25),
+      new THREE.Vector3(0, py + 1.15, 0)
+    );
+    expect(segHit).not.toBeNull();
+    expect(segHit!.wall.id).toBe(wall.id);
+
+    // Place a Close enemy bot at (0, -25) AND a Medium-LOD enemy bot at (0, -210) directly behind the Gloo Wall
+    let blockedCount = 0;
+    match.onGlooWallBlockedShot = () => { blockedCount++; };
+
+    const enemies = match.getBots().filter((b) => !b.isTeammate && b.alive);
+    const closeBot = enemies[0];
+    const medBot = enemies[1];
+    closeBot.x = 0;
+    closeBot.z = -25;
+    closeBot.y = physics.sampleHardFloor(0, -25);
+    closeBot.reactionTimerSec = 0;
+    closeBot.fireCooldownSec = 0;
+
+    medBot.x = 0;
+    medBot.z = -210;
+    medBot.y = physics.sampleHardFloor(0, -210);
+    medBot.reactionTimerSec = 0;
+    medBot.fireCooldownSec = 0;
+
+    // Move all other enemy bots far away so only closeBot & medBot engage through the Gloo Wall
+    for (let i = 2; i < enemies.length; i++) {
+      enemies[i].x = 1800;
+      enemies[i].z = 1800;
+    }
+
+    const hpBefore = match.getPlayerHp();
+    for (let i = 0; i < 12; i++) {
+      // Keep bots lined up behind the Gloo Wall while they fire multiple bursts
+      closeBot.x = 0;
+      closeBot.z = -25;
+      medBot.x = 0;
+      medBot.z = -210;
+      match.update(0.16, { x: px, y: py, z: pz }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+      glooWalls.update(0.16);
+    }
+
+    // ZERO damage leaked through the Gloo Wall, and wall registered blocked impacts & cracks!
+    expect(match.getPlayerHp()).toBe(hpBefore);
+    expect(blockedCount).toBeGreaterThan(0);
+    expect(wall.crackCount).toBeGreaterThan(0);
+
+    // Test enemy hit-flinch, hit-flash & 3D floating damage number callback
+    const dmgNumbers: Array<{ damage: number; headshot: boolean }> = [];
+    match.onWorldDamageNumber = (ev) => dmgNumbers.push({ damage: ev.damage, headshot: ev.headshot });
+    const res = match.applyPlayerDamageToBot(closeBot.id, 'ar_viper', 'head', 25, physics, glooWalls, {
+      x: closeBot.x,
+      y: closeBot.y + 2.1,
+      z: closeBot.z
+    });
+    expect(res.applied).toBe(true);
+    expect(closeBot.flinchTimer).toBeGreaterThan(0);
+    expect(closeBot.hitFlashTimer).toBeGreaterThan(0);
+    expect(dmgNumbers.length).toBe(1);
+    expect(dmgNumbers[0].headshot).toBe(true);
+    expect(dmgNumbers[0].damage).toBe(res.damage);
 
     match.dispose();
     glooWalls.dispose();

@@ -3,6 +3,7 @@ import { getWeaponById } from './catalog';
 import type { WeaponCategory, WeaponDefinition } from './types';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import type { ColliderBox } from '../../world/buildings/ModularKits';
+import type { GlooWallSystem } from '../../combat/GlooWallSystem';
 
 export interface CategoryBallisticProfile {
   muzzleVelocityMps: number;
@@ -127,7 +128,6 @@ export function computeRealWeaponDamage(
       ? 1.0
       : Math.max(0.55, 1.0 - (distanceMeters - effRange) / (effRange * 1.6));
 
-  // For shotguns (8 pellets), per-pellet body damage stays balanced while total blast is lethal up close
   const perProjectileScale = weapon.category === 'Shotgun' ? 0.24 : 1.0;
   const bodyDamage = Math.max(8, Math.round(weapon.gameStats.damage * perProjectileScale * falloff));
 
@@ -144,7 +144,6 @@ export function computeRealWeaponDamage(
       ? 1.85
       : 1.75;
 
-  // Strict mathematical invariant: headshot ALWAYS strictly exceeds bodyshot
   return Math.max(bodyDamage + 12, Math.round(bodyDamage * headMult));
 }
 
@@ -178,13 +177,14 @@ export interface ProjectileImpactEvent {
   weaponId: string;
   category: WeaponCategory;
   position: { x: number; y: number; z: number };
-  surface: 'ground' | 'structure' | 'bot_body' | 'bot_head';
+  surface: 'ground' | 'structure' | 'gloo_wall' | 'bot_body' | 'bot_head';
   distanceMeters: number;
   /** Strictly 0 for ground/walls/rocks/trees/Gloo Walls; real damage ONLY on bot_body / bot_head! */
   impactDamage: number;
   targetBotId?: string;
   targetBotName?: string;
   killed?: boolean;
+  knocked?: boolean;
 }
 
 export interface WeaponCombatTelemetry {
@@ -200,10 +200,12 @@ export interface WeaponCombatTelemetry {
   lastImpact: ProjectileImpactEvent | null;
 }
 
-interface ImpactPuff {
+interface ImpactSpark {
   mesh: THREE.Mesh;
+  vel: THREE.Vector3;
   age: number;
   maxAge: number;
+  grow: boolean;
 }
 
 function segmentIntersectsAABB(
@@ -244,17 +246,18 @@ function segmentIntersectsAABB(
 }
 
 /**
- * Real-Time Ballistic Projectile Physics Engine (V6.0.0):
+ * VEYRA V9.2.0 Real-Time Ballistic Projectile Physics Engine:
  * - Simulates flying bullets/pellets/launchers using weapon-specific muzzle velocity,
  *   gravity drop, aerodynamic drag, spread, and real bot-only damage calculation.
- * - Swept continuous collision against opaque walls, rocks, trees, Gloo Walls, hard floor,
- *   AND live bot head/body hitboxes — objects block bullets cleanly with ZERO damage!
- * - Headshots ALWAYS deal strictly greater damage than body shots.
+ * - Swept continuous collision against oriented 3D Gloo Walls (triggering flash/cracks + sparks),
+ *   opaque walls, rocks, trees, hard floor, AND live bot head/body hitboxes.
+ * - Spawns 3-5 physical impact sparks/dust on surfaces, blue armor sparks on body hits,
+ *   and bright red/gold bursts on headshots.
  */
 export class BallisticPhysicsEngine {
   public readonly group = new THREE.Group();
   private readonly projectiles: ActiveProjectile[] = [];
-  private readonly puffs: ImpactPuff[] = [];
+  private readonly sparks: ImpactSpark[] = [];
   private readonly magAmmo = new Map<string, number>();
 
   private activeWeaponId: string | null = null;
@@ -266,12 +269,13 @@ export class BallisticPhysicsEngine {
   private lastImpact: ProjectileImpactEvent | null = null;
 
   private readonly tracerGeo = new THREE.BoxGeometry(0.056, 0.056, 1.15);
-  private readonly puffGeo = new THREE.SphereGeometry(0.24, 6, 6);
-  private readonly puffMat = new THREE.MeshBasicMaterial({
-    color: 0xfde68a,
-    transparent: true,
-    opacity: 0.85
-  });
+  private readonly sparkGeo = new THREE.BoxGeometry(0.07, 0.07, 0.07);
+  private readonly puffGeo = new THREE.SphereGeometry(0.18, 6, 6);
+  private readonly surfaceSparkMat = new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.92 });
+  private readonly dustMat = new THREE.MeshBasicMaterial({ color: 0xd6d3d1, transparent: true, opacity: 0.72 });
+  private readonly armorBlueMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.96 });
+  private readonly headshotRedMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.98 });
+  private readonly headshotGoldMat = new THREE.MeshBasicMaterial({ color: 0xffd700, transparent: true, opacity: 0.98 });
   private readonly muzzleFlashMesh: THREE.Mesh;
 
   constructor() {
@@ -319,10 +323,6 @@ export class BallisticPhysicsEngine {
     return cur > 0;
   }
 
-  /**
-   * Fires the currently equipped weapon from muzzleOrigin along aimDir, spawning real ballistic
-   * projectiles according to weapon type & stats. Holding fire continuously calls this at exact RPM.
-   */
   public fire(
     muzzleOrigin: THREE.Vector3,
     aimDir: THREE.Vector3,
@@ -407,7 +407,14 @@ export class BallisticPhysicsEngine {
     dt: number,
     physics: PhysicsWorld,
     bots?: readonly BotHitTarget[],
-    onBotHit?: (botId: string, weaponId: string, hitZone: 'head' | 'body', distanceMeters: number) => { killed: boolean; damage: number; botName: string }
+    onBotHit?: (
+      botId: string,
+      weaponId: string,
+      hitZone: 'head' | 'body',
+      distanceMeters: number,
+      hitWorldPos?: { x: number; y: number; z: number }
+    ) => { killed: boolean; knocked?: boolean; damage: number; botName: string },
+    glooWalls?: GlooWallSystem
   ): ProjectileImpactEvent[] {
     const impacts: ProjectileImpactEvent[] = [];
 
@@ -442,7 +449,6 @@ export class BallisticPhysicsEngine {
 
       pr.prevPos.copy(pr.pos);
 
-      // Real ballistic integration: gravity drop + quadratic aerodynamic drag
       const speed = pr.vel.length();
       const dragDecel = pr.airDrag * speed * speed * dt;
       if (speed > 1) {
@@ -455,16 +461,27 @@ export class BallisticPhysicsEngine {
       const stepDist = pr.pos.distanceTo(pr.prevPos);
       pr.distanceTraveled += stepDist;
 
-      // 1. Check opaque static obstacles FIRST (walls, rocks, trees, Gloo Walls) & hard floor
+      // 1. Check oriented 3D Gloo Walls FIRST, then static obstacles & hard floor
       let bestObstacleT = 2.0;
-      let obstacleSurface: 'ground' | 'structure' | null = null;
+      let obstacleSurface: 'ground' | 'structure' | 'gloo_wall' | null = null;
+      let hitGloo: ReturnType<GlooWallSystem['hitTestSegment']> = null;
       const hitPos = new THREE.Vector3();
+
+      if (glooWalls) {
+        const glooHit = glooWalls.hitTestSegment(pr.prevPos, pr.pos);
+        if (glooHit && glooHit.t < bestObstacleT) {
+          bestObstacleT = glooHit.t;
+          obstacleSurface = 'gloo_wall';
+          hitGloo = glooHit;
+        }
+      }
 
       for (let c = 0; c < colliders.length; c++) {
         const tHit = segmentIntersectsAABB(pr.prevPos, pr.pos, colliders[c]);
         if (tHit !== null && tHit < bestObstacleT) {
           bestObstacleT = tHit;
           obstacleSurface = 'structure';
+          hitGloo = null;
         }
       }
 
@@ -472,10 +489,12 @@ export class BallisticPhysicsEngine {
       if (pr.pos.y <= floorY) {
         const prevFloor = physics.sampleHardFloor(pr.prevPos.x, pr.prevPos.z);
         const denom = (pr.prevPos.y - prevFloor) - (pr.pos.y - floorY);
-        const tGround = Math.abs(denom) > 1e-5 ? Math.max(0, Math.min(1, (pr.prevPos.y - prevFloor) / denom)) : 1.0;
+        const tGround =
+          Math.abs(denom) > 1e-5 ? Math.max(0, Math.min(1, (pr.prevPos.y - prevFloor) / denom)) : 1.0;
         if (tGround < bestObstacleT) {
           bestObstacleT = tGround;
           obstacleSurface = 'ground';
+          hitGloo = null;
         }
       }
 
@@ -488,13 +507,11 @@ export class BallisticPhysicsEngine {
         for (let b = 0; b < bots.length; b++) {
           const bot = bots[b];
           if (!bot.alive) continue;
-          // Fast broad-phase check
           const dx = bot.x - pr.prevPos.x;
           const dz = bot.z - pr.prevPos.z;
           const maxStepSq = (stepDist + 2.5) * (stepDist + 2.5);
           if (dx * dx + dz * dz > maxStepSq) continue;
 
-          // Head hitbox (bigger head on 1.28x scaled bots: y + 1.78 .. y + 2.38)
           const headBox: ColliderBox = { cx: bot.x, cy: bot.y + 2.08, cz: bot.z, hx: 0.34, hy: 0.30, hz: 0.34 };
           const tHead = segmentIntersectsAABB(pr.prevPos, pr.pos, headBox);
           if (tHead !== null && tHead < bestBotT) {
@@ -503,7 +520,6 @@ export class BallisticPhysicsEngine {
             hitZone = 'head';
           }
 
-          // Body hitbox (1.28x scaled torso & legs: y + 0.16 .. y + 1.78)
           const bodyBox: ColliderBox = { cx: bot.x, cy: bot.y + 0.98, cz: bot.z, hx: 0.48, hy: 0.80, hz: 0.44 };
           const tBody = segmentIntersectsAABB(pr.prevPos, pr.pos, bodyBox);
           if (tBody !== null && tBody < bestBotT) {
@@ -519,11 +535,17 @@ export class BallisticPhysicsEngine {
         const wpn = getWeaponById(pr.weaponId);
         let dmg = wpn ? computeRealWeaponDamage(wpn, hitZone, pr.distanceTraveled) : 0;
         let killed = false;
+        let knocked = false;
         let botName = hitBot.name;
         if (onBotHit) {
-          const res = onBotHit(hitBot.id, pr.weaponId, hitZone, pr.distanceTraveled);
+          const res = onBotHit(hitBot.id, pr.weaponId, hitZone, pr.distanceTraveled, {
+            x: hitPos.x,
+            y: hitPos.y,
+            z: hitPos.z
+          });
           dmg = res.damage;
           killed = res.killed;
+          knocked = Boolean(res.knocked);
           botName = res.botName;
         }
         const ev: ProjectileImpactEvent = {
@@ -535,18 +557,22 @@ export class BallisticPhysicsEngine {
           impactDamage: dmg,
           targetBotId: hitBot.id,
           targetBotName: botName,
-          killed
+          killed,
+          knocked
         };
         this.lastImpact = ev;
         impacts.push(ev);
-        this.spawnImpactPuff(hitPos);
+        // V9.2.0: Blue armor-hit sparks on body, bright red/gold burst on headshot!
+        this.spawnHitBurst(hitPos, hitZone === 'head' ? 'headshot' : 'armor');
         this.removeProjectileAt(i);
         continue;
       }
 
       if (obstacleSurface !== null) {
-        // Hit opaque wall, rock, tree, Gloo Wall, or ground -> ZERO damage to objects!
         hitPos.lerpVectors(pr.prevPos, pr.pos, Math.min(1, bestObstacleT));
+        if (obstacleSurface === 'gloo_wall' && hitGloo && glooWalls) {
+          glooWalls.triggerWallImpact(hitGloo.wall, hitGloo.point);
+        }
         const ev: ProjectileImpactEvent = {
           weaponId: pr.weaponId,
           category: pr.category,
@@ -557,7 +583,7 @@ export class BallisticPhysicsEngine {
         };
         this.lastImpact = ev;
         impacts.push(ev);
-        this.spawnImpactPuff(hitPos);
+        this.spawnHitBurst(hitPos, obstacleSurface === 'ground' ? 'dust' : 'surface');
         this.removeProjectileAt(i);
         continue;
       }
@@ -566,26 +592,56 @@ export class BallisticPhysicsEngine {
       pr.mesh.lookAt(pr.pos.clone().add(pr.vel));
     }
 
-    for (let i = this.puffs.length - 1; i >= 0; i--) {
-      const pf = this.puffs[i];
-      pf.age += dt;
-      if (pf.age >= pf.maxAge) {
-        this.group.remove(pf.mesh);
-        this.puffs.splice(i, 1);
+    for (let i = this.sparks.length - 1; i >= 0; i--) {
+      const sp = this.sparks[i];
+      sp.age += dt;
+      if (sp.age >= sp.maxAge) {
+        this.group.remove(sp.mesh);
+        this.sparks.splice(i, 1);
       } else {
-        const s = 1 + (pf.age / pf.maxAge) * 2.1;
-        pf.mesh.scale.setScalar(s);
+        sp.vel.y -= 14.5 * dt;
+        sp.mesh.position.addScaledVector(sp.vel, dt);
+        const t = sp.age / sp.maxAge;
+        const s = sp.grow ? 1 + t * 2.1 : Math.max(0.12, 1.15 - t * 1.0);
+        sp.mesh.scale.setScalar(s);
       }
     }
 
     return impacts;
   }
 
-  private spawnImpactPuff(pos: THREE.Vector3): void {
-    const m = new THREE.Mesh(this.puffGeo, this.puffMat);
-    m.position.copy(pos);
-    this.group.add(m);
-    this.puffs.push({ mesh: m, age: 0, maxAge: 0.24 });
+  /** V9.2.0: Spawns 3-5 physical impact sparks/dust, blue armor sparks, or red/gold headshot bursts. */
+  private spawnHitBurst(pos: THREE.Vector3, kind: 'surface' | 'dust' | 'armor' | 'headshot'): void {
+    const count = kind === 'headshot' ? 6 : kind === 'armor' ? 5 : 4;
+    for (let i = 0; i < count; i++) {
+      const isPuff = kind === 'dust' && i === 0;
+      const mat =
+        kind === 'headshot'
+          ? i % 2 === 0
+            ? this.headshotRedMat
+            : this.headshotGoldMat
+          : kind === 'armor'
+            ? this.armorBlueMat
+            : isPuff
+              ? this.dustMat
+              : this.surfaceSparkMat;
+      const m = new THREE.Mesh(isPuff ? this.puffGeo : this.sparkGeo, mat);
+      m.position.copy(pos);
+      const speed = kind === 'headshot' ? 6.2 : 4.4;
+      const vel = new THREE.Vector3(
+        (Math.random() - 0.5) * speed,
+        1.2 + Math.random() * speed * 0.7,
+        (Math.random() - 0.5) * speed
+      );
+      this.group.add(m);
+      this.sparks.push({
+        mesh: m,
+        vel,
+        age: 0,
+        maxAge: kind === 'headshot' ? 0.34 : 0.26,
+        grow: isPuff
+      });
+    }
   }
 
   private removeProjectileAt(idx: number): void {
@@ -620,13 +676,18 @@ export class BallisticPhysicsEngine {
     while (this.projectiles.length > 0) {
       this.removeProjectileAt(this.projectiles.length - 1);
     }
-    for (const pf of this.puffs) {
-      this.group.remove(pf.mesh);
+    for (const sp of this.sparks) {
+      this.group.remove(sp.mesh);
     }
-    this.puffs.length = 0;
+    this.sparks.length = 0;
     this.tracerGeo.dispose();
+    this.sparkGeo.dispose();
     this.puffGeo.dispose();
-    this.puffMat.dispose();
+    this.surfaceSparkMat.dispose();
+    this.dustMat.dispose();
+    this.armorBlueMat.dispose();
+    this.headshotRedMat.dispose();
+    this.headshotGoldMat.dispose();
     this.muzzleFlashMesh.geometry.dispose();
     (this.muzzleFlashMesh.material as THREE.Material).dispose();
   }

@@ -39,7 +39,7 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = label;
   };
 
-  setProgress(10, 'Preparing VEYRA V9.0 — 400-Player Squad Battle Royale...');
+  setProgress(10, 'Preparing VEYRA V9.2 — Physical Gunfight & Gloo Shield Edition...');
 
   let hud: ExplorerHUD | null = null;
 
@@ -88,11 +88,16 @@ async function bootstrap(): Promise<void> {
     arsenalOverlay.showBotHitPopup(impact);
     if (impact.killed) {
       gameFeel.triggerHitMarker('kill');
+    } else if (impact.knocked) {
+      gameFeel.triggerHitMarker('knock');
     } else if (impact.surface === 'bot_head') {
       gameFeel.triggerHitMarker('headshot');
     } else {
       gameFeel.triggerHitMarker('body');
     }
+  };
+  engine.onFloatingDamageNumber = (ev) => {
+    gameFeel.spawnFloatingDamageNumber(ev.screenX, ev.screenY, ev.damage, ev.headshot, ev.knocked);
   };
   engine.onPlayerHitJuice = (ev) => {
     gameFeel.triggerIncomingHit(ev.relativeBearingDeg, ev.isStorm);
@@ -289,7 +294,7 @@ async function bootstrap(): Promise<void> {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'veyra-v9.0-gpu-report.json';
+      a.download = 'veyra-v9.2-gpu-report.json';
       a.click();
       URL.revokeObjectURL(url);
     } catch {

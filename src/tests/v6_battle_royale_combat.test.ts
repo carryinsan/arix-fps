@@ -106,6 +106,7 @@ describe('VEYRA Core Battle Royale — 400P Squads, Safe Zone, Smart [Q] Heal, S
     targetBot.y = floorY;
     targetBot.z = -14;
     targetBot.hp = 200;
+    targetBot.glooWallsLeft = 0;
 
     // 1. Auto-Lock targets ENEMY BODY, NEVER head
     const lock = match.findAutoLockBodyTarget(
@@ -157,6 +158,7 @@ describe('VEYRA Core Battle Royale — 400P Squads, Safe Zone, Smart [Q] Heal, S
 
     // Fire at bot HEAD
     targetBot.hp = 200;
+    targetBot.glooWallsLeft = 0;
     ballistics.update(0.25, physics);
     ballistics.fire(new THREE.Vector3(0, floorY + 2.08, 0), new THREE.Vector3(0, 0, -1), true);
     let headDmg = 0;

@@ -1,3 +1,14 @@
+# VEYRA V9.2.0 — Physical Gunfight & Gloo Shield Edition
+
+## What's New in V9.2.0
+- **Bulletproof Gloo Wall Shield Blocking (Bug Fix):** Enforced exact oriented 3D `GlooWallSystem.hitTestSegment(from, to)` with slope-spanning vertical bounds for **all** bots (Close & Medium LOD) and player projectiles—zero damage ever leaks through a Gloo Wall, even on steep hills. Absorbed shots visibly flash the Gloo Wall icy-white, etch glowing crack marks, burst sparks, and play a heavy polymer-shield thud.
+- **Real Camera Recoil Kick + Smooth Settle-Back:** Shots kick camera pitch upward by weapon category (tiny SMG/Pistol, medium AR/LMG, heavy Sniper/Shotgun punch) with horizontal shake, then smoothly spring back when firing pauses.
+- **Enemy Hit-Flinch, Hit-Flash, 3D Floating Damage Numbers & Armor/Headshot Sparks:** Hit bots tilt backward (`0.12s`) and flash white (`0.10s`); Free-Fire-style 3D-projected floating damage numbers pop directly above the hit point (crisp white `-34` body, giant red/gold `-168!` rising on headshot/knockdown) with blue armor sparks or red/gold headshot bursts.
+- **Enemy Muzzle Flashes, Glowing Bullet Tracers & Bullet Whizz:** Nearby bots flash a 3D orange muzzle star + pooled dynamic light, fire visible orange/yellow tracers, and trigger a sharp supersonic bullet whizz/crack when rounds pass within `3 m` of your head.
+- **Player Gun Muzzle Flash, Walk/Sprint Bob, Mouse Sway & Smooth 0.15s ADS:** Barrel muzzle star + warm light (scaled by weapon class, muted on suppressed guns), walk/sprint bob, mouse-turn sway inertia, and smooth `0.15s` ADS zoom-in transition.
+- **Headshot & Knockdown Micro-Punch:** Simultaneous loud helmet-crack + metallic DING, `35ms` camera micro-punch, explosive crosshair ring, and knee-collapse crawling pose for knocked enemies.
+- **Tactical Close-Range Bot Movement:** Crouch-peeking at range (`> 45m`), jump-shot strafing in close-range SMG/Shotgun duels (`< 24m`), and lateral peek-out around Gloo Walls.
+
 # VEYRA V9.0.0 — 400-Player Squad Battle Royale Edition
 
 A 5 km × 5 km offline 3D Battle Royale built with **Three.js**, **Rapier 3D (WASM)**, and **TypeScript + Vite** — running **strictly 400 players (100 squads of 4)** smoothly at 60 FPS in the browser.

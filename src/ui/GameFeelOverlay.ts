@@ -32,6 +32,8 @@ export class GameFeelOverlay {
   private readonly shopModalEl: HTMLDivElement;
   private readonly deathFadeEl: HTMLDivElement;
   private readonly summaryModalEl: HTMLDivElement;
+  private readonly dmgNumbersLayer: HTMLDivElement;
+  private readonly floatingNumbers: Array<{ el: HTMLDivElement; x: number; y: number; vy: number; age: number; maxAge: number; scale: number }> = [];
 
   private hitFlashTimer = 0;
   private dirArcTimer = 0;
@@ -170,6 +172,11 @@ export class GameFeelOverlay {
       'position:fixed;inset:0;z-index:65;display:none;align-items:center;justify-content:center;padding:20px;' +
       'background:rgba(6,10,18,0.78);backdrop-filter:blur(8px);';
     document.body.appendChild(this.summaryModalEl);
+
+    // 14. V9.2.0 3D-Projected Floating Damage Numbers Layer
+    this.dmgNumbersLayer = document.createElement('div');
+    this.dmgNumbersLayer.style.cssText = 'position:fixed;inset:0;z-index:48;pointer-events:none;overflow:hidden;';
+    document.body.appendChild(this.dmgNumbersLayer);
   }
 
   public setGameplayCrosshairVisible(visible: boolean): void {
@@ -300,20 +307,70 @@ export class GameFeelOverlay {
     this.fireSpreadBoost = Math.min(18, this.fireSpreadBoost + 5.5 * amount);
   }
 
-  public triggerHitMarker(kind: 'body' | 'headshot' | 'kill'): void {
-    this.hitMarkerTimer = kind === 'kill' ? 0.34 : 0.20;
-    const color = kind === 'kill' ? '#ef4444' : kind === 'headshot' ? '#fbbf24' : '#ffffff';
-    const strokeW = kind === 'kill' ? 3.4 : kind === 'headshot' ? 2.8 : 2.1;
-    const glow = kind === 'kill' ? 'drop-shadow(0 0 6px #ef4444)' : kind === 'headshot' ? 'drop-shadow(0 0 6px #f59e0b)' : 'drop-shadow(0 0 3px #000)';
+  public triggerHitMarker(kind: 'body' | 'headshot' | 'knock' | 'kill'): void {
+    const isExplosive = kind === 'kill' || kind === 'knock' || kind === 'headshot';
+    this.hitMarkerTimer = kind === 'kill' || kind === 'knock' ? 0.36 : kind === 'headshot' ? 0.28 : 0.20;
+    const color = kind === 'kill' || kind === 'knock' ? '#ff3b30' : kind === 'headshot' ? '#ffd700' : '#ffffff';
+    const strokeW = kind === 'kill' || kind === 'knock' ? 3.8 : kind === 'headshot' ? 3.0 : 2.1;
+    const glow = kind === 'kill' || kind === 'knock' ? 'drop-shadow(0 0 8px #ff3b30)' : kind === 'headshot' ? 'drop-shadow(0 0 8px #ffd700)' : 'drop-shadow(0 0 3px #000)';
+    const ring = isExplosive
+      ? `<circle cx="16" cy="16" r="${kind === 'headshot' ? 11 : 13.5}" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="4 3" opacity="0.9"/>`
+      : '';
     this.hitMarkerEl.innerHTML = `
       <svg viewBox="0 0 32 32" width="32" height="32" style="filter:${glow};">
-        <line x1="6" y1="6" x2="12.5" y2="12.5" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
-        <line x1="26" y1="6" x2="19.5" y2="12.5" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
-        <line x1="6" y1="26" x2="12.5" y2="19.5" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
-        <line x1="26" y1="26" x2="19.5" y2="19.5" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
+        ${ring}
+        <line x1="4.5" y1="4.5" x2="12" y2="12" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
+        <line x1="27.5" y1="4.5" x2="20" y2="12" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
+        <line x1="4.5" y1="27.5" x2="12" y2="20" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
+        <line x1="27.5" y1="27.5" x2="20" y2="20" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
       </svg>
     `;
+    this.hitMarkerEl.style.transform = isExplosive ? 'scale(1.38)' : 'scale(1.0)';
     this.hitMarkerEl.style.opacity = '1';
+  }
+
+  /**
+   * V9.2.0: Free-Fire-style 3D-projected floating damage numbers rising directly above the exact hit spot!
+   * Crisp white -34 on body, giant red/gold -168! on headshot/knockdown.
+   */
+  public spawnFloatingDamageNumber(
+    screenX: number,
+    screenY: number,
+    damage: number,
+    headshot: boolean,
+    knocked = false
+  ): void {
+    const el = document.createElement('div');
+    const isBig = headshot || knocked;
+    const text = headshot ? `-${damage}!` : knocked ? `-${damage} KO!` : `-${damage}`;
+    const color = headshot ? '#ff3b30' : knocked ? '#fbbf24' : '#ffffff';
+    const stroke = headshot ? '0 0 12px rgba(255,215,0,0.95), 0 2px 4px #000' : '0 2px 4px rgba(0,0,0,0.95)';
+    const fontSize = headshot ? 30 : knocked ? 25 : 19;
+    const jitterX = (Math.random() - 0.5) * 26;
+    const startX = screenX + jitterX;
+    const startY = screenY - 12;
+
+    el.textContent = text;
+    el.style.cssText =
+      `position:absolute;left:0;top:0;transform:translate(${startX}px,${startY}px) translate(-50%,-50%) scale(${isBig ? 1.28 : 1.0});` +
+      `font:900 ${fontSize}px/1 system-ui,sans-serif;color:${color};text-shadow:${stroke};` +
+      `letter-spacing:-0.02em;white-space:nowrap;will-change:transform,opacity;` +
+      (headshot ? '-webkit-text-stroke:1px #fde047;' : '');
+
+    this.dmgNumbersLayer.appendChild(el);
+    this.floatingNumbers.push({
+      el,
+      x: startX,
+      y: startY,
+      vy: isBig ? -72 : -52,
+      age: 0,
+      maxAge: isBig ? 0.95 : 0.72,
+      scale: isBig ? 1.28 : 1.0
+    });
+    if (this.floatingNumbers.length > 28) {
+      const oldest = this.floatingNumbers.shift();
+      oldest?.el.remove();
+    }
   }
 
   public triggerKillBadge(victimName: string, headshot: boolean, streak: number): void {
@@ -359,7 +416,7 @@ export class GameFeelOverlay {
 
     this.summaryModalEl.innerHTML = `
       <div style="width:min(440px,92vw);background:rgba(10,15,26,0.95);border:1.5px solid ${accent};border-radius:16px;padding:24px 26px;color:#f8fafc;font-family:system-ui,sans-serif;text-align:center;box-shadow:0 24px 64px rgba(0,0,0,0.75);">
-        <div style="font-size:12px;font-weight:800;letter-spacing:0.14em;color:${accent};text-transform:uppercase;">VEYRA V9.0 · 400-PLAYER SQUAD BR</div>
+        <div style="font-size:12px;font-weight:800;letter-spacing:0.14em;color:${accent};text-transform:uppercase;">VEYRA V9.2 · 400-PLAYER SQUAD BR</div>
         <h2 style="margin:6px 0 4px;font-size:28px;font-weight:900;letter-spacing:0.04em;color:${accent};">${title}</h2>
         <div style="font-size:20px;font-weight:900;color:#ffffff;margin-bottom:8px;">RANK #${summary.rank} <span style="color:#94a3b8;font-size:15px;">/ ${summary.totalPlayers}</span></div>
         <div style="font-size:13px;color:#cbd5e1;margin-bottom:18px;padding:8px 12px;background:rgba(30,41,59,0.6);border-radius:8px;">${killerLine}</div>
@@ -448,7 +505,28 @@ export class GameFeelOverlay {
 
     if (this.hitMarkerTimer > 0) {
       this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
-      if (this.hitMarkerTimer <= 0) this.hitMarkerEl.style.opacity = '0';
+      if (this.hitMarkerTimer <= 0) {
+        this.hitMarkerEl.style.opacity = '0';
+        this.hitMarkerEl.style.transform = 'scale(1.0)';
+      }
+    }
+
+    // V9.2.0: Animate 3D-projected floating damage numbers rising & fading
+    for (let i = this.floatingNumbers.length - 1; i >= 0; i--) {
+      const fn = this.floatingNumbers[i];
+      fn.age += dt;
+      if (fn.age >= fn.maxAge) {
+        fn.el.remove();
+        this.floatingNumbers.splice(i, 1);
+      } else {
+        fn.y += fn.vy * dt;
+        fn.vy *= Math.max(0, 1 - dt * 2.4);
+        const t = fn.age / fn.maxAge;
+        const sc = fn.scale * (t < 0.15 ? 1 + (0.15 - t) * 1.4 : 1 - t * 0.15);
+        const op = t < 0.65 ? 1 : Math.max(0, 1 - (t - 0.65) / 0.35);
+        fn.el.style.transform = `translate(${fn.x.toFixed(1)}px,${fn.y.toFixed(1)}px) translate(-50%,-50%) scale(${sc.toFixed(2)})`;
+        fn.el.style.opacity = op.toFixed(2);
+      }
     }
 
     // 6. Kill badge & Squad alert decay
@@ -552,5 +630,6 @@ export class GameFeelOverlay {
     this.shopModalEl.remove();
     this.deathFadeEl.remove();
     this.summaryModalEl.remove();
+    this.dmgNumbersLayer.remove();
   }
 }

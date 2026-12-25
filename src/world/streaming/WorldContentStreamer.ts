@@ -19,15 +19,17 @@ interface ActiveDistrictEntry {
 }
 
 /**
- * V2 WorldContentStreamer:
+ * VEYRA V3.7 WorldContentStreamer:
  * Streams all 20 POI districts dynamically around the camera with 3 LOD tiers
- * ('detailed', 'simplified', 'unloaded'), managing GPU resource disposal and
- * Rapier 3D collider lifecycle to prevent memory leaks or duplicate assets.
+ * ('detailed', 'simplified', 'unloaded'), triggers distance-based on-demand
+ * regional GLB streaming via AssetManager, and manages GPU resource disposal
+ * and Rapier 3D collider lifecycle.
  */
 export class WorldContentStreamer {
   public readonly group: THREE.Group;
   private readonly poiGenerator: POIGenerator;
   private readonly lodManager: LODManager;
+  private readonly assets?: AssetManager;
   private readonly callbacks: DistrictColliderCallbacks;
   private readonly active = new Map<string, ActiveDistrictEntry>();
   private forceAllVisible = false;
@@ -40,6 +42,7 @@ export class WorldContentStreamer {
   ) {
     this.group = new THREE.Group();
     this.group.name = 'world_content_streamer_group';
+    this.assets = assets;
     this.poiGenerator = new POIGenerator(heightmap, assets);
     this.lodManager = new LODManager(quality);
     this.callbacks = callbacks;
@@ -54,7 +57,7 @@ export class WorldContentStreamer {
     this.forceAllVisible = force;
   }
 
-  /** Evaluates distance to all 20 POIs and streams detailed/simplified/unloaded states. */
+  /** Evaluates distance to all 20 POIs and streams detailed/simplified/unloaded states + regional assets. */
   public update(camX: number, camZ: number, dt = 0.016, forceImmediate = false): void {
     let rebuildBudget = forceImmediate ? 20 : 2;
 
@@ -62,6 +65,12 @@ export class WorldContentStreamer {
       const dist = Math.hypot(poi.x - camX, poi.z - camZ);
       const existing = this.active.get(poi.id);
       const currentLod: ContentLOD = existing ? existing.level : 'unloaded';
+
+      // Trigger true distance-based on-demand regional GLB streaming when approaching a region
+      if (this.assets && dist < 900 && !this.assets.hasRequestedRegion(poi.region)) {
+        const priority = dist < 750 ? 9 : 5;
+        void this.assets.streamRegionAssets(poi.region, priority);
+      }
 
       let targetLod = this.lodManager.evaluateDistrictLOD(dist, currentLod);
       if (this.forceAllVisible && targetLod === 'unloaded') {

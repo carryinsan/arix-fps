@@ -56,7 +56,7 @@ export interface EngineTelemetry {
 }
 
 /**
- * V3.6 Master WorldEngine coordinating Three.js rendering, AssetManager (GLB + 512px PBR PNGs),
+ * V3.7 Master WorldEngine coordinating Three.js rendering, AssetManager (GLB + 512px PBR PNGs),
  * ChunkStreamer (16x16 terrain), WorldContentStreamer (20 districts + LOD + safe disposal),
  * WeatherSystem, OrbitInspector (3D World Inspection), and Rapier 3D physics.
  */
@@ -168,7 +168,7 @@ export class WorldEngine {
   }
 
   public async init(onProgress?: (pct: number, label: string) => void): Promise<void> {
-    onProgress?.(20, 'Preloading bundled V3.6 GLB models & 512px PBR textures...');
+    onProgress?.(20, 'Preloading bundled V3.7 GLB models & 2K/1K PBR textures...');
     await this.assets.preloadCoreAssets();
 
     onProgress?.(48, 'Initializing Rapier 3D WebAssembly physics...');
@@ -181,7 +181,7 @@ export class WorldEngine {
     this.chunkStreamer.update(0, 0, true);
     this.contentStreamer.update(0, 0, 0.016, true);
 
-    onProgress?.(100, 'Veyra V3.6 World Quality Assurance Edition ready.');
+    onProgress?.(100, 'Veyra V3.7 World Quality Assurance Edition ready.');
     this.lastTime = performance.now();
     this.loop(this.lastTime);
   }

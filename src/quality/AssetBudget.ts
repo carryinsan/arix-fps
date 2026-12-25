@@ -13,7 +13,7 @@ export const V3_ASSET_BUDGET = {
   /** Upper bound for single modular GLB triangles in V3 static catalog. */
   maxHeroGlbTriangles: 150_000,
   /** Expected bundled GLB model count in V3. */
-  expectedModelCount: 12,
+  expectedModelCount: 14,
   /** Expected bundled PNG texture count in V3 (9 PBR material sets). */
   expectedTextureCount: 28
 } as const;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   HIGHWAY_LOOPS,
   WORLD_CONFIG,
@@ -17,12 +18,73 @@ interface TreePlacement {
   rotY: number;
 }
 
+function buildMultiTierPineCanopy(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const tiers: [number, number, number][] = [
+    [0.0, 3.8, 4.2],
+    [2.6, 3.1, 3.8],
+    [5.0, 2.3, 3.4],
+    [7.2, 1.4, 3.2]
+  ];
+  for (const [y, r, h] of tiers) {
+    const g = new THREE.ConeGeometry(r, h, 8);
+    g.translate(0, y + h * 0.5, 0);
+    parts.push(g);
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  return merged ?? new THREE.ConeGeometry(3.4, 12.5, 7);
+}
+
+function buildClusteredBroadleafCanopy(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const lobes: [number, number, number, number][] = [
+    [0, 1.2, 0, 3.1],
+    [-1.7, 0.2, 1.1, 2.4],
+    [1.8, 0.3, 0.9, 2.3],
+    [0.2, 0.1, -1.7, 2.5],
+    [-0.9, 2.1, -0.6, 2.1]
+  ];
+  for (const [x, y, z, r] of lobes) {
+    const g = new THREE.IcosahedronGeometry(r, 1);
+    g.scale(1.12, 0.85, 1.12);
+    g.translate(x, y, z);
+    parts.push(g);
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  return merged ?? new THREE.DodecahedronGeometry(3.8, 1);
+}
+
+function buildArchedPalmCanopy(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const frondCount = 8;
+  for (let i = 0; i < frondCount; i++) {
+    const a = (i / frondCount) * Math.PI * 2;
+    const inner = new THREE.BoxGeometry(2.4, 0.14, 0.82);
+    inner.rotateZ(0.22);
+    inner.translate(1.2, 0.35, 0);
+    inner.rotateY(a);
+    parts.push(inner);
+
+    const outer = new THREE.BoxGeometry(2.1, 0.12, 0.58);
+    outer.rotateZ(-0.34);
+    outer.translate(3.0, 0.18, 0);
+    outer.rotateY(a);
+    parts.push(outer);
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  return merged ?? new THREE.ConeGeometry(4.4, 2.2, 7);
+}
+
 /**
- * GPU-Instanced biome-specific vegetation & boulder system across all 5 regions:
- * - Alpine conifers (Frostpeak & Glasswater highlands)
- * - Broadleaf park/woodland trees (Meridian & coastal valleys)
- * - Tropical palm trees (Suncoast beaches & resorts)
- * - Boulders & red-rock outcrops (Emberline & alpine slopes)
+ * VEYRA V3.7 GPU-Instanced Multi-Tiered Biome Vegetation & Boulder System:
+ * - Multi-tiered alpine spruce/pines (Frostpeak & Glasswater highlands)
+ * - Clustered multi-lobe broadleaf woodland trees (Meridian & coastal valleys)
+ * - Arched 8-frond tropical palm crowns (Suncoast beaches & resorts)
+ * - Stratified boulders & red-rock outcrops (Emberline & alpine slopes)
+ * Driven by GPU vertex-shader FoliageWind sway.
  */
 export class VegetationSystem {
   public readonly group: THREE.Group;
@@ -38,7 +100,6 @@ export class VegetationSystem {
   }
 
   public rebuild(quality: QualitySettings): void {
-    // Clean up existing instanced meshes
     for (const m of this.meshes) {
       this.group.remove(m);
       m.geometry.dispose();
@@ -73,10 +134,9 @@ export class VegetationSystem {
 
         const sample = this.heightmap.sample(x, z);
         if (sample.height < WORLD_CONFIG.seaLevel + 1.8) continue;
-        if (sample.height > 495) continue; // Above timberline
+        if (sample.height > 495) continue;
         if (sample.riverDistance < 42) continue;
 
-        // Exclude major POI building cores
         let insidePOI = false;
         for (let i = 0; i < POI_DATA.length; i++) {
           const p = POI_DATA[i];
@@ -87,7 +147,6 @@ export class VegetationSystem {
         }
         if (insidePOI) continue;
 
-        // Exclude highways
         let onRoad = false;
         for (let i = 0; i < HIGHWAY_LOOPS.length; i++) {
           if (distanceToPolyline(x, z, HIGHWAY_LOOPS[i]).dist < 16) {
@@ -100,7 +159,6 @@ export class VegetationSystem {
         const scale = 0.78 + h3 * 0.75;
         const rotY = h1 * Math.PI * 2;
 
-        // Steep rocky slopes get boulders instead of trees
         if (sample.slope > 0.24) {
           if (h3 > 0.58) {
             rocks.push({ x, y: sample.height - 0.4, z, scale: scale * 1.4, rotY });
@@ -130,54 +188,55 @@ export class VegetationSystem {
 
     this.addInstancedTreeSet(
       pines,
-      new THREE.CylinderGeometry(0.35, 0.55, 5.5, 6),
-      new THREE.ConeGeometry(3.4, 12.5, 7),
-      0x4e3726,
-      0x1d422a,
-      8.5,
+      new THREE.CylinderGeometry(0.28, 0.56, 6.4, 7),
+      buildMultiTierPineCanopy(),
+      0x4a3423,
+      0x1d462b,
+      4.2,
       quality.shadowsEnabled
     );
 
     this.addInstancedTreeSet(
       broadleaf,
-      new THREE.CylinderGeometry(0.35, 0.55, 4.8, 6),
-      new THREE.DodecahedronGeometry(3.8, 1),
-      0x5a402c,
-      0x2f632e,
-      6.8,
+      new THREE.CylinderGeometry(0.32, 0.54, 5.2, 7),
+      buildClusteredBroadleafCanopy(),
+      0x583e2a,
+      0x2f682f,
+      5.8,
       quality.shadowsEnabled
     );
 
     this.addInstancedTreeSet(
       palms,
-      new THREE.CylinderGeometry(0.24, 0.42, 9.2, 6),
-      new THREE.ConeGeometry(4.4, 2.2, 7),
+      new THREE.CylinderGeometry(0.22, 0.42, 9.4, 7),
+      buildArchedPalmCanopy(),
       0x6b533b,
-      0x347837,
+      0x347d38,
       9.4,
       quality.shadowsEnabled
     );
 
-    // Instanced boulders
+    // Rocks / boulders
     if (rocks.length > 0) {
-      const rockGeom = new THREE.DodecahedronGeometry(2.1, 0);
+      const rockGeo = new THREE.DodecahedronGeometry(2.1, 1);
       const rockMat = new THREE.MeshStandardMaterial({
-        color: 0x6b6761,
+        color: 0x766e66,
         roughness: 0.94,
         metalness: 0.04,
         flatShading: true
       });
-      const rockMesh = new THREE.InstancedMesh(rockGeom, rockMat, rocks.length);
+      const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, rocks.length);
       rockMesh.castShadow = quality.shadowsEnabled;
       rockMesh.receiveShadow = true;
       const dummy = new THREE.Object3D();
-      rocks.forEach((r, i) => {
+      for (let i = 0; i < rocks.length; i++) {
+        const r = rocks[i];
         dummy.position.set(r.x, r.y, r.z);
         dummy.rotation.set(r.rotY * 0.3, r.rotY, r.rotY * 0.2);
         dummy.scale.set(r.scale * 1.2, r.scale * 0.72, r.scale);
         dummy.updateMatrix();
         rockMesh.setMatrixAt(i, dummy.matrix);
-      });
+      }
       rockMesh.instanceMatrix.needsUpdate = true;
       this.group.add(rockMesh);
       this.meshes.push(rockMesh);
@@ -186,59 +245,71 @@ export class VegetationSystem {
 
   private addInstancedTreeSet(
     items: TreePlacement[],
-    trunkGeom: THREE.BufferGeometry,
-    canopyGeom: THREE.BufferGeometry,
+    trunkGeo: THREE.BufferGeometry,
+    canopyGeo: THREE.BufferGeometry,
     trunkColor: number,
     canopyColor: number,
     canopyOffsetY: number,
-    castShadow: boolean
+    castShadows: boolean
   ): void {
     if (items.length === 0) {
-      trunkGeom.dispose();
-      canopyGeom.dispose();
+      trunkGeo.dispose();
+      canopyGeo.dispose();
       return;
     }
 
     const trunkMat = new THREE.MeshStandardMaterial({
       color: trunkColor,
-      roughness: 0.95
+      roughness: 0.92,
+      metalness: 0.02
     });
     const canopyMat = new THREE.MeshStandardMaterial({
       color: canopyColor,
-      roughness: 0.86,
+      roughness: 0.84,
+      metalness: 0.03,
       flatShading: true
     });
-    this.wind.applyToMaterial(canopyMat, 0.22);
+    this.wind.applyToMaterial(canopyMat, 0.28);
 
-    const trunkMesh = new THREE.InstancedMesh(trunkGeom, trunkMat, items.length);
-    const canopyMesh = new THREE.InstancedMesh(canopyGeom, canopyMat, items.length);
-    trunkMesh.castShadow = castShadow;
+    const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, items.length);
+    const canopyMesh = new THREE.InstancedMesh(canopyGeo, canopyMat, items.length);
+
+    trunkMesh.castShadow = castShadows;
     trunkMesh.receiveShadow = true;
-    canopyMesh.castShadow = castShadow;
+    canopyMesh.castShadow = castShadows;
     canopyMesh.receiveShadow = true;
 
     const dummy = new THREE.Object3D();
+    const tint = new THREE.Color();
+
     for (let i = 0; i < items.length; i++) {
-      const t = items[i];
-      dummy.position.set(t.x, t.y + 2.4 * t.scale, t.z);
-      dummy.rotation.set(0, t.rotY, 0);
-      dummy.scale.setScalar(t.scale);
+      const it = items[i];
+      dummy.position.set(it.x, it.y + 2.4 * it.scale, it.z);
+      dummy.rotation.set(0, it.rotY, 0);
+      dummy.scale.setScalar(it.scale);
       dummy.updateMatrix();
       trunkMesh.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(t.x, t.y + canopyOffsetY * t.scale, t.z);
+      dummy.position.set(it.x, it.y + canopyOffsetY * it.scale, it.z);
       dummy.updateMatrix();
       canopyMesh.setMatrixAt(i, dummy.matrix);
+
+      // Subtle per-tree organic color variation
+      const shade = 0.84 + ((i * 37) % 100) * 0.0032;
+      tint.setHex(canopyColor).multiplyScalar(shade);
+      canopyMesh.setColorAt(i, tint);
     }
 
     trunkMesh.instanceMatrix.needsUpdate = true;
     canopyMesh.instanceMatrix.needsUpdate = true;
+    if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
+
     this.group.add(trunkMesh, canopyMesh);
     this.meshes.push(trunkMesh, canopyMesh);
   }
 
-  public update(elapsedSeconds: number): void {
-    this.wind.update(elapsedSeconds);
+  public update(elapsedSeconds: number, windStrength = 1.0): void {
+    this.wind.update(elapsedSeconds * Math.max(0.2, windStrength));
   }
 
   public dispose(): void {
@@ -252,6 +323,5 @@ export class VegetationSystem {
       }
     }
     this.meshes = [];
-    this.group.clear();
   }
 }

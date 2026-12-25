@@ -11,16 +11,21 @@ export interface AssetStats {
   cachedTextures: number;
   cachedMaterials: number;
   failedLoads: number;
+  streamedRegions: number;
 }
 
 /**
- * Central V3 AssetManager coordinating GLB model loading, 1024px/512px PNG PBR TextureManager,
- * priority-queued preloading of core district assets, telemetry, and deterministic GPU disposal.
+ * VEYRA V3.7 AssetManager:
+ * Coordinates GLB model loading, 2K/1K PNG PBR TextureManager, and true
+ * distance-based on-demand regional asset streaming via AssetStreamingQueue.
+ * Startup preloads only the starting Meridian Basin + universal props; distant
+ * regional models stream in asynchronously as the camera approaches each region.
  */
 export class AssetManager {
   public readonly glb: VeyraGLBLoader;
   public readonly textures: TextureManager;
   private readonly streamQueue: AssetStreamingQueue;
+  private readonly requestedRegions = new Set<string>();
 
   constructor(renderer?: THREE.WebGLRenderer) {
     this.glb = new VeyraGLBLoader();
@@ -28,15 +33,34 @@ export class AssetManager {
     this.streamQueue = new AssetStreamingQueue(4);
   }
 
-  /** Preloads the bundled core GLB models with Meridian landmarks prioritized first. */
+  /**
+   * Preloads only the starting Meridian Basin core assets (6 models) so initial
+   * startup stays fast and distant regions stream on-demand by distance.
+   */
   public async preloadCoreAssets(
     onProgress?: (loaded: number, total: number) => void
   ): Promise<void> {
-    const entries = Object.values(MODEL_MANIFEST);
+    await this.streamRegionAssets('meridian', 10, onProgress);
+  }
+
+  /**
+   * True distance-based streaming entry point: called by WorldContentStreamer
+   * whenever the camera enters proximity of a POI in `regionId`.
+   */
+  public async streamRegionAssets(
+    regionId: string,
+    priority = 6,
+    onProgress?: (loaded: number, total: number) => void
+  ): Promise<number> {
+    if (this.requestedRegions.has(regionId)) return 0;
+    this.requestedRegions.add(regionId);
+
+    const entries = Object.values(MODEL_MANIFEST).filter((e) =>
+      e.regionTags.includes(regionId)
+    );
     let done = 0;
 
     for (const entry of entries) {
-      const priority = entry.regionTags.includes('meridian') ? 10 : entry.category === 'landmarks' ? 8 : 5;
       this.streamQueue.enqueue(entry.id, priority, async () => {
         await this.glb.loadModel(entry.id);
         done++;
@@ -45,6 +69,11 @@ export class AssetManager {
     }
 
     await this.streamQueue.drain();
+    return entries.length;
+  }
+
+  public hasRequestedRegion(regionId: string): boolean {
+    return this.requestedRegions.has(regionId);
   }
 
   public getStats(): AssetStats {
@@ -56,12 +85,14 @@ export class AssetManager {
       cachedModels: g.cachedModels,
       cachedTextures: t.cachedTextures,
       cachedMaterials: t.cachedMaterials,
-      failedLoads: g.failedLoads
+      failedLoads: g.failedLoads,
+      streamedRegions: this.requestedRegions.size
     };
   }
 
   public dispose(): void {
     this.streamQueue.clear();
+    this.requestedRegions.clear();
     this.glb.dispose();
     this.textures.dispose();
   }

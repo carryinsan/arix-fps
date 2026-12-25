@@ -301,6 +301,8 @@ export class POIGenerator {
       case 'cloudrest-observatory': {
         // V3.2.0 Frostpeak Cloudrest Observatory hero dome GLB
         b.addGLBAsset('observatory_dome', 28, 0, -24, 0.4, 1.0, [11, 11, 11]);
+        b.addGLBAsset('alpine_pine', -34, 0, -26, 0.5, 1.1);
+        b.addGLBAsset('alpine_pine', 38, 0, 22, 1.8, 0.95);
         b.addBox(0, -4, 0, 76, 5.5, 58, p.darkConcrete, true);
         b.addCylinder(0, 1.5, -4, 15, 16, 15, 24, p.whiteStucco, true);
         b.addDome(0, 16.5, -4, 15.2, p.whiteStucco);
@@ -331,6 +333,10 @@ export class POIGenerator {
 
       // 02. Pineglass Village — Articulated GLB Alpine Chalets + Village Square + Bell Tower
       case 'pineglass-village': {
+        b.addGLBAsset('alpine_pine', -36, 0, -28, 0.2, 1.15);
+        b.addGLBAsset('alpine_pine', 36, 0, -24, 1.4, 1.05);
+        b.addGLBAsset('alpine_pine', -32, 0, 30, 2.3, 1.1);
+        b.addGLBAsset('alpine_pine', 34, 0, 28, 3.1, 1.0);
         b.addBox(0, -1, 0, 76, 1.6, 76, p.stoneMasonry, false);
         const chalets: [number, number, number, number][] = [
           [-28, -22, 0.3, 1.05],
@@ -426,6 +432,8 @@ export class POIGenerator {
 
       // 06. Beacon Cape
       case 'beacon-cape': {
+        b.addGLBAsset('coastal_lighthouse', 24, 0, -18, 0.35, 1.0, [8, 16, 6]);
+        b.addGLBAsset('alpine_pine', -28, 0, 24, 0.8, 0.9);
         b.addCylinder(0, -3, 0, 16, 18, 4.5, 20, p.stoneMasonry, true);
         b.addCylinder(0, 1.5, 0, 5.2, 6.4, 10, 20, p.whiteStucco, true);
         b.addCylinder(0, 11.5, 0, 4.4, 5.2, 10, 20, p.redSteel, true);
@@ -524,6 +532,10 @@ export class POIGenerator {
 
       // 14. Solstice Energy Park
       case 'solstice-energy-park': {
+        for (const sx of [-32, -16, 16, 32]) {
+          b.addGLBAsset('solar_array', sx, 0, -34, 0.2, 1.0, [5.3, 2.4, 3.2]);
+          b.addGLBAsset('solar_array', sx, 0, 34, 0.2, 1.0, [5.3, 2.4, 3.2]);
+        }
         b.addCylinder(0, -2, 0, 5.8, 8.8, 66, 16, p.whiteStucco, true);
         b.addCylinder(0, 64, 0, 6.5, 6.5, 9.5, 16, p.glowingBeacon, false);
         for (let r = -3; r <= 3; r++) {

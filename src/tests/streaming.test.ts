@@ -94,4 +94,27 @@ describe('VEYRA V2.7 World Content Streaming, 3-State LOD & Complete GPU Resourc
     assets.dispose();
     expect(cachedTexMgrSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('streams regional GLB packs on-demand by camera distance rather than preloading distant regions', () => {
+    const heightmap = new VeyraHeightmap(202607);
+    const assets = new AssetManager();
+    const loadSpy = vi.spyOn(assets.glb, 'loadModel').mockResolvedValue(new THREE.Group());
+
+    const streamer = new WorldContentStreamer(heightmap, QUALITY_PRESETS.medium, assets);
+
+    // Near Meridian City (-350, -200): should request meridian, NOT distant frostpeak or suncoast
+    streamer.update(-350, -200, 0.016, true);
+    expect(assets.hasRequestedRegion('meridian')).toBe(true);
+    expect(assets.hasRequestedRegion('frostpeak')).toBe(false);
+    expect(assets.hasRequestedRegion('suncoast')).toBe(false);
+
+    // Move camera to Frostpeak Highlands (-1800, -1850): should dynamically trigger frostpeak
+    streamer.update(-1800, -1850, 0.016, true);
+    expect(assets.hasRequestedRegion('frostpeak')).toBe(true);
+    expect(assets.hasRequestedRegion('suncoast')).toBe(false);
+
+    loadSpy.mockRestore();
+    streamer.dispose();
+    assets.dispose();
+  });
 });

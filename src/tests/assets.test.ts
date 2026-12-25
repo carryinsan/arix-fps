@@ -26,8 +26,8 @@ interface GLTFJson {
   buffers?: Array<{ byteLength?: number }>;
 }
 
-describe('VEYRA V3.6 Bundled 12-GLB & 28-PNG PBR Asset Pipeline, GLTFLoader Integration & Deployment Budget', () => {
-  it('parses all 12 manifest GLB files (JSON + BIN chunks) and enforces V3 triangle & bounds integrity', () => {
+describe('VEYRA V3.7 Bundled 14-GLB & 28-PNG PBR Asset Pipeline, GLTFLoader Integration & Deployment Budget', () => {
+  it('parses all 14 manifest GLB files (JSON + BIN chunks) and enforces V3 triangle & bounds integrity', () => {
     const entries = Object.values(MODEL_MANIFEST);
     expect(entries.length).toBe(V3_ASSET_BUDGET.expectedModelCount);
 
@@ -75,7 +75,9 @@ describe('VEYRA V3.6 Bundled 12-GLB & 28-PNG PBR Asset Pipeline, GLTFLoader Inte
     }
   });
 
-  it('loads and parses all 12 bundled GLB files through Three.js GLTFLoader.parse() into valid meshes and PBR materials', async () => {
+  it('loads and parses all 14 bundled GLB files through Three.js GLTFLoader.parse() into valid meshes and PBR materials', async () => {
+    if (typeof (globalThis as Record<string, unknown>).self === "undefined") { (globalThis as Record<string, unknown>).self = globalThis; }
+    if (typeof (globalThis as Record<string, unknown>).createImageBitmap === "undefined") { (globalThis as Record<string, unknown>).createImageBitmap = async () => ({ width: 256, height: 256, close: () => {} }); }
     const loader = new GLTFLoader();
     const entries = Object.values(MODEL_MANIFEST);
 
@@ -113,14 +115,14 @@ describe('VEYRA V3.6 Bundled 12-GLB & 28-PNG PBR Asset Pipeline, GLTFLoader Inte
     }
   });
 
-  it('verifies all 28 PBR textures match manifest resolution (1024px hero / 512px regional) and pass GitHub/Vercel size budgets', () => {
+  it('verifies all 28 PBR textures match manifest resolution (2048px hero / 1024px regional) and pass GitHub/Vercel size budgets', () => {
     const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const sets = Object.values(TEXTURE_MANIFEST);
     expect(sets.length).toBe(9);
 
     const manifestPngs = new Set<string>();
     for (const set of sets) {
-      const urls = [set.albedo, set.normal, set.roughness, set.ao, set.emissive].filter(
+      const urls = [set.albedo, set.normal, set.roughness, set.ao, set.metalness, set.emissive].filter(
         (u): u is string => Boolean(u)
       );
       for (const u of urls) {
@@ -177,5 +179,45 @@ describe('VEYRA V3.6 Bundled 12-GLB & 28-PNG PBR Asset Pipeline, GLTFLoader Inte
 
     const budget = evaluateAssetBudget(allAssetFiles);
     expect(budget.passed, `Asset budget violated: ${budget.violations.join('; ')}`).toBe(true);
+  });
+
+  it('verifies every manifest GLB is actively placed in POIGenerator, has UV coordinates, and uses unified CC0-1.0 licensing', () => {
+    const poiSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/world/buildings/POIGenerator.ts'),
+      'utf8'
+    );
+    const licenseDoc = fs.readFileSync(
+      path.resolve(process.cwd(), 'ASSETS_LICENSE.md'),
+      'utf8'
+    );
+    let embeddedTextureModels = 0;
+
+    for (const entry of Object.values(MODEL_MANIFEST)) {
+      expect(entry.license).toBe('CC0-1.0');
+      expect(
+        poiSrc.includes(`'${entry.id}'`),
+        `Registered GLB '${entry.id}' is never referenced in POIGenerator.ts`
+      ).toBe(true);
+
+      const rel = entry.url.replace(/^\.\//, '');
+      expect(
+        licenseDoc.includes(`public/${rel}`),
+        `ASSETS_LICENSE.md missing exact path public/${rel}`
+      ).toBe(true);
+
+      const buf = fs.readFileSync(path.join(PUBLIC_ROOT, rel));
+      const jsonLen = buf.readUInt32LE(12);
+      const gltf = JSON.parse(buf.toString('utf8', 20, 20 + jsonLen).trim()) as {
+        meshes?: Array<{ primitives?: Array<{ attributes?: Record<string, number> }> }>;
+        images?: unknown[];
+      };
+      for (const mesh of gltf.meshes ?? []) {
+        for (const prim of mesh.primitives ?? []) {
+          expect(prim.attributes?.TEXCOORD_0, `${entry.id} missing TEXCOORD_0 UVs`).toBeDefined();
+        }
+      }
+      if ((gltf.images?.length ?? 0) > 0) embeddedTextureModels++;
+    }
+    expect(embeddedTextureModels).toBeGreaterThanOrEqual(12);
   });
 });

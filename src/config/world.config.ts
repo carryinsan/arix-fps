@@ -61,7 +61,7 @@ export interface WorldConfig {
 
 export const WORLD_CONFIG: WorldConfig = {
   name: 'VEYRA',
-  version: 'v3.6.0 — Living World Edition',
+  version: 'v3.9.0 — Verified Full-Traversal Edition',
   sizeMeters: 5000,
   halfSizeMeters: 2500,
   chunksPerAxis: 16,

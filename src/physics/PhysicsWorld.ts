@@ -11,12 +11,11 @@ export interface PlayerMoveResult {
 }
 
 /**
- * Real Rapier 3D (WASM) physics simulation for VEYRA Island V2:
- * - Fixed-step physics clock (1/60s)
- * - Dynamic per-chunk terrain heightfield static colliders
- * - Streamed per-district building & prop static rigid-body cuboid colliders
- * - Permanent bridge & infrastructure colliders
- * - KinematicCharacterController with capsule collision, slope limits, stair auto-step, and ground snapping
+ * VEYRA V3.8 Hard-Rigid Rapier 3D (WASM) Physics Simulation:
+ * - High-resolution per-chunk terrain heightfield colliders (48x48 per chunk)
+ * - Streamed per-district building, interior, staircase & prop static cuboid colliders
+ * - Anti-stuck tangential wall-slide + gentle seam depenetration so players never freeze
+ * - Anti-flying vertical spike clamp so players stay firmly grounded on slopes & stairs
  */
 export class PhysicsWorld {
   private world!: RAPIER.World;
@@ -28,6 +27,7 @@ export class PhysicsWorld {
   private readonly heightmap: VeyraHeightmap;
   private initialized = false;
   private permanentBoxCount = 0;
+  private stuckFrames = 0;
 
   constructor(heightmap: VeyraHeightmap) {
     this.heightmap = heightmap;
@@ -56,17 +56,17 @@ export class PhysicsWorld {
     );
     this.playerCollider = this.world.createCollider(colDesc, this.playerBody);
 
-    this.characterController = this.world.createCharacterController(0.08);
+    this.characterController = this.world.createCharacterController(0.06);
     this.characterController.setUp({ x: 0, y: 1, z: 0 });
     this.characterController.setMaxSlopeClimbAngle(
       (WORLD_CONFIG.maxSlopeAngleDeg * Math.PI) / 180
     );
     this.characterController.setMinSlopeSlideAngle(
-      ((WORLD_CONFIG.maxSlopeAngleDeg + 8) * Math.PI) / 180
+      ((WORLD_CONFIG.maxSlopeAngleDeg + 10) * Math.PI) / 180
     );
-    this.characterController.enableAutostep(WORLD_CONFIG.stepHeight, 0.32, true);
-    this.characterController.enableSnapToGround(0.55);
-    this.characterController.setApplyImpulsesToDynamicBodies(true);
+    this.characterController.enableAutostep(WORLD_CONFIG.stepHeight, 0.28, true);
+    this.characterController.enableSnapToGround(0.48);
+    this.characterController.setApplyImpulsesToDynamicBodies(false);
 
     this.initialized = true;
   }
@@ -75,37 +75,34 @@ export class PhysicsWorld {
     return this.initialized;
   }
 
-  /** Registers permanent infrastructure colliders (bridges, tunnels). */
   public addStaticBoxColliders(boxes: ColliderBox[]): void {
     if (!this.initialized) return;
     for (const b of boxes) {
       const desc = RAPIER.ColliderDesc.cuboid(
-        Math.max(0.1, b.hx),
-        Math.max(0.1, b.hy),
-        Math.max(0.1, b.hz)
+        Math.max(0.08, b.hx),
+        Math.max(0.08, b.hy),
+        Math.max(0.08, b.hz)
       ).setTranslation(b.cx, b.cy, b.cz);
       this.world.createCollider(desc);
       this.permanentBoxCount++;
     }
   }
 
-  /** V2 Streamed collider lifecycle: adds Rapier static cuboids when a district streams in. */
   public addDistrictColliders(poiId: string, boxes: ColliderBox[]): void {
     if (!this.initialized) return;
     this.removeDistrictColliders(poiId);
     const handles: RAPIER.Collider[] = [];
     for (const b of boxes) {
       const desc = RAPIER.ColliderDesc.cuboid(
-        Math.max(0.1, b.hx),
-        Math.max(0.1, b.hy),
-        Math.max(0.1, b.hz)
+        Math.max(0.08, b.hx),
+        Math.max(0.08, b.hy),
+        Math.max(0.08, b.hz)
       ).setTranslation(b.cx, b.cy, b.cz);
       handles.push(this.world.createCollider(desc));
     }
     this.districtColliders.set(poiId, handles);
   }
 
-  /** V2 Streamed collider lifecycle: cleanly removes Rapier colliders when a district unloads. */
   public removeDistrictColliders(poiId: string): void {
     if (!this.initialized) return;
     const handles = this.districtColliders.get(poiId);
@@ -121,7 +118,8 @@ export class PhysicsWorld {
     const key = `${cx},${cz}`;
     if (this.chunkColliders.has(key)) return;
 
-    const segs = 24;
+    // V3.8: 48x48 high-precision heightfield per chunk for rock-solid footing
+    const segs = 48;
     const chunkSize = WORLD_CONFIG.chunkSizeMeters;
     const minX = -WORLD_CONFIG.halfSizeMeters + cx * chunkSize;
     const minZ = -WORLD_CONFIG.halfSizeMeters + cz * chunkSize;
@@ -160,7 +158,8 @@ export class PhysicsWorld {
     if (!this.initialized) return;
     const groundY = this.heightmap.getHeight(x, z);
     const capsuleBottomOffset = WORLD_CONFIG.playerHalfHeight + WORLD_CONFIG.playerRadius;
-    const safeY = Math.max(y, groundY + capsuleBottomOffset + 0.15);
+    const safeY = Math.max(y, groundY + capsuleBottomOffset + 0.18);
+    this.stuckFrames = 0;
     this.playerBody.setNextKinematicTranslation({ x, y: safeY, z });
     this.playerBody.setTranslation({ x, y: safeY, z }, true);
     this.world.step();
@@ -171,16 +170,80 @@ export class PhysicsWorld {
       return { x: 0, y: 100, z: 0, grounded: true };
     }
 
+    const cur = this.playerBody.translation();
     this.characterController.computeColliderMovement(this.playerCollider, {
       x: dx,
       y: dy,
       z: dz
     });
 
-    const corrected = this.characterController.computedMovement();
-    const cur = this.playerBody.translation();
+    let corrected = this.characterController.computedMovement();
+    let grounded = this.characterController.computedGrounded();
+
+    // Anti-stuck tangential wall-slide fallback when player requests horizontal movement
+    const reqHoriz = Math.hypot(dx, dz);
+    const gotHoriz = Math.hypot(corrected.x, corrected.z);
+
+    if (reqHoriz > 0.004 && gotHoriz < reqHoriz * 0.08) {
+      // Try sliding along X and Z independently so diagonal wall contact never locks the player
+      let bestX = corrected.x;
+      let bestY = corrected.y;
+      let bestZ = corrected.z;
+      let bestDist = gotHoriz;
+
+      if (Math.abs(dx) > 0.002) {
+        this.characterController.computeColliderMovement(this.playerCollider, { x: dx, y: dy, z: 0 });
+        const mx = this.characterController.computedMovement();
+        const d = Math.hypot(mx.x, mx.z);
+        if (d > bestDist) {
+          bestX = mx.x;
+          bestY = mx.y;
+          bestZ = mx.z;
+          bestDist = d;
+        }
+      }
+      if (Math.abs(dz) > 0.002) {
+        this.characterController.computeColliderMovement(this.playerCollider, { x: 0, y: dy, z: dz });
+        const mz = this.characterController.computedMovement();
+        const d = Math.hypot(mz.x, mz.z);
+        if (d > bestDist) {
+          bestX = mz.x;
+          bestY = mz.y;
+          bestZ = mz.z;
+          bestDist = d;
+        }
+      }
+
+      corrected = { x: bestX, y: bestY, z: bestZ };
+
+      // If still totally wedged on a terrain/curb seam for 5+ frames, try a small 0.22m step-up probe
+      if (bestDist < reqHoriz * 0.05) {
+        this.stuckFrames++;
+        if (this.stuckFrames >= 5) {
+          this.characterController.computeColliderMovement(this.playerCollider, {
+            x: dx * 0.5,
+            y: 0.22,
+            z: dz * 0.5
+          });
+          const probe = this.characterController.computedMovement();
+          if (Math.hypot(probe.x, probe.z) > reqHoriz * 0.12) {
+            corrected = probe;
+            this.stuckFrames = 0;
+          }
+        }
+      } else {
+        this.stuckFrames = 0;
+      }
+    } else {
+      this.stuckFrames = 0;
+    }
+
+    // Anti-flying vertical spike guard: never let penetration resolution catapult the player skyward
+    const maxUpwardStep = Math.max(0, dy) + WORLD_CONFIG.stepHeight + 0.08;
+    const clampedCorrY = Math.min(corrected.y, maxUpwardStep);
+
     let nx = cur.x + corrected.x;
-    let ny = cur.y + corrected.y;
+    let ny = cur.y + clampedCorrY;
     let nz = cur.z + corrected.z;
 
     const bound = WORLD_CONFIG.halfSizeMeters - 15;
@@ -190,9 +253,9 @@ export class PhysicsWorld {
     const terrainY = this.heightmap.getHeight(nx, nz);
     const capsuleBottomOffset = WORLD_CONFIG.playerHalfHeight + WORLD_CONFIG.playerRadius;
     const minCenterY = Math.max(terrainY, WORLD_CONFIG.seaLevel - 1.2) + capsuleBottomOffset;
-    let grounded = this.characterController.computedGrounded();
-    if (ny < minCenterY) {
-      ny = minCenterY;
+
+    if (ny <= minCenterY + 0.06) {
+      if (ny < minCenterY) ny = minCenterY;
       grounded = true;
     }
 
@@ -208,28 +271,23 @@ export class PhysicsWorld {
     return { x: t.x, y: t.y, z: t.z };
   }
 
-  public getStats(): {
-    ready: boolean;
-    terrainColliders: number;
-    staticColliders: number;
-    streamedDistricts: number;
-  } {
-    let districtBoxes = 0;
-    for (const arr of this.districtColliders.values()) {
-      districtBoxes += arr.length;
+  public getStats(): { terrainColliders: number; staticColliders: number; ready: boolean } {
+    let districtCount = 0;
+    for (const list of this.districtColliders.values()) {
+      districtCount += list.length;
     }
     return {
-      ready: this.initialized,
       terrainColliders: this.chunkColliders.size,
-      staticColliders: this.permanentBoxCount + districtBoxes,
-      streamedDistricts: this.districtColliders.size
+      staticColliders: this.permanentBoxCount + districtCount,
+      ready: this.initialized
     };
   }
 
   public dispose(): void {
-    if (this.initialized) {
-      this.world.free();
-      this.initialized = false;
-    }
+    if (!this.initialized) return;
+    this.chunkColliders.clear();
+    this.districtColliders.clear();
+    this.world.free();
+    this.initialized = false;
   }
 }

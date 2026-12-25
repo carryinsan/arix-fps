@@ -19,11 +19,12 @@ interface ActiveDistrictEntry {
 }
 
 /**
- * VEYRA V3.7 WorldContentStreamer:
+ * VEYRA V3.8 WorldContentStreamer:
  * Streams all 20 POI districts dynamically around the camera with 3 LOD tiers
  * ('detailed', 'simplified', 'unloaded'), triggers distance-based on-demand
- * regional GLB streaming via AssetManager, and manages GPU resource disposal
- * and Rapier 3D collider lifecycle.
+ * regional GLB streaming via AssetManager, and automatically refreshes active
+ * detailed districts once async regional GLB packs finish loading (eliminating
+ * teleport/streaming fallback race conditions).
  */
 export class WorldContentStreamer {
   public readonly group: THREE.Group;
@@ -33,6 +34,7 @@ export class WorldContentStreamer {
   private readonly callbacks: DistrictColliderCallbacks;
   private readonly active = new Map<string, ActiveDistrictEntry>();
   private forceAllVisible = false;
+  private disposed = false;
 
   constructor(
     heightmap: VeyraHeightmap,
@@ -52,9 +54,28 @@ export class WorldContentStreamer {
     this.lodManager.setQuality(quality);
   }
 
-  /** In 3D Inspection mode at high altitude, keeps distant silhouettes visible across the whole island. */
   public setForceOverviewSilhouettes(force: boolean): void {
     this.forceAllVisible = force;
+  }
+
+  /** Rebuilds any active detailed districts in `regionId` once their async GLBs finish loading. */
+  public refreshRegionDistricts(regionId: string): number {
+    if (this.disposed) return 0;
+    let refreshed = 0;
+    for (const poi of POI_DATA) {
+      if (poi.region !== regionId) continue;
+      const existing = this.active.get(poi.id);
+      if (!existing || existing.level !== 'detailed') continue;
+      this.unloadDistrict(poi.id, existing);
+      const built = this.poiGenerator.buildDistrict(poi, 'detailed');
+      this.group.add(built.group);
+      this.active.set(poi.id, { level: 'detailed', built });
+      if (built.colliders.length > 0) {
+        this.callbacks.onDistrictCollidersAdded?.(poi.id, built.colliders);
+      }
+      refreshed++;
+    }
+    return refreshed;
   }
 
   /** Evaluates distance to all 20 POIs and streams detailed/simplified/unloaded states + regional assets. */
@@ -66,10 +87,15 @@ export class WorldContentStreamer {
       const existing = this.active.get(poi.id);
       const currentLod: ContentLOD = existing ? existing.level : 'unloaded';
 
-      // Trigger true distance-based on-demand regional GLB streaming when approaching a region
+      // True distance-based on-demand regional GLB streaming with post-load district refresh
       if (this.assets && dist < 900 && !this.assets.hasRequestedRegion(poi.region)) {
-        const priority = dist < 750 ? 9 : 5;
-        void this.assets.streamRegionAssets(poi.region, priority);
+        const priority = dist < 600 ? 9 : 5;
+        const targetRegion = poi.region;
+        void this.assets.streamRegionAssets(targetRegion, priority).then((loadedCount) => {
+          if (loadedCount > 0 && !this.disposed) {
+            this.refreshRegionDistricts(targetRegion);
+          }
+        });
       }
 
       let targetLod = this.lodManager.evaluateDistrictLOD(dist, currentLod);
@@ -102,7 +128,6 @@ export class WorldContentStreamer {
       }
     }
 
-    // Update animated district landmarks (lighthouse beam, radar dish, tidal rotor)
     for (const entry of this.active.values()) {
       for (const anim of entry.built.animatedObjects) {
         anim.obj.rotation.y += anim.speed * dt;
@@ -130,6 +155,7 @@ export class WorldContentStreamer {
   }
 
   public dispose(): void {
+    this.disposed = true;
     for (const [id, entry] of [...this.active.entries()]) {
       this.unloadDistrict(id, entry);
     }

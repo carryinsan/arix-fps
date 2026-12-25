@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { WORLD_CONFIG } from '../config/world.config';
 import { describe, it, expect } from 'vitest';
 import {
   BenchmarkRunner,
@@ -6,7 +9,7 @@ import {
   summarizeSamples
 } from '../quality/BenchmarkRunner';
 
-describe('VEYRA V3.6 Deterministic 5-Region GPU Benchmark Runner & Percentile Math', () => {
+describe('VEYRA V3.9 Deterministic 5-Region GPU Benchmark Runner & Percentile Math', () => {
   it('computes exact nearest-rank percentile indices for integer and non-integer positions', () => {
     expect(nearestRankIndex(100, 0.95)).toBe(94); // 95th sorted item (0-indexed)
     expect(nearestRankIndex(100, 0.99)).toBe(98); // 99th sorted item (0-indexed)
@@ -74,6 +77,12 @@ describe('VEYRA V3.6 Deterministic 5-Region GPU Benchmark Runner & Percentile Ma
     expect(report.overall.onePercentLowFps).toBe(60);
     expect(report.overall.p99Fps).toBe(60);
     expect(report.methodology.percentileMethod).toBe('nearest-rank (ceil(p * n) - 1)');
-    expect(report.version).toContain('3.6');
+    expect(report.version).toContain('3.9.0');
+  });
+
+  it('keeps package.json version and WORLD_CONFIG.version synchronized at 3.9.0', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as { version: string };
+    expect(pkg.version).toBe('3.9.0');
+    expect(WORLD_CONFIG.version).toContain(pkg.version);
   });
 });

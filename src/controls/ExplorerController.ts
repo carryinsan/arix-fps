@@ -3,8 +3,9 @@ import { WORLD_CONFIG } from '../config/world.config';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 
 /**
- * First-person explorer controller using Pointer Lock mouse look and WASD/Shift/Space
- * keyboard controls backed by Rapier 3D capsule physics (no character body in v1).
+ * VEYRA V3.8 First-Person Explorer Controller:
+ * Pointer Lock mouse look and WASD/Shift/Space controls backed by Rapier 3D capsule physics,
+ * with clean jump cooldown, window-blur key reset, and grounded slope stability (no flying).
  */
 export class ExplorerController {
   private readonly camera: THREE.PerspectiveCamera;
@@ -17,6 +18,7 @@ export class ExplorerController {
   private pitch = 0;
   private verticalVelocity = 0;
   private grounded = false;
+  private jumpCooldown = 0;
   private sensitivity = 0.0021;
 
   private readonly keys = new Set<string>();
@@ -35,6 +37,7 @@ export class ExplorerController {
 
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur);
     document.addEventListener('mousemove', this.handleMouseMove);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
   }
@@ -79,11 +82,11 @@ export class ExplorerController {
     this.yaw = (yawDeg * Math.PI) / 180;
     this.pitch = -0.06;
     this.verticalVelocity = 0;
+    this.jumpCooldown = 0;
     this.syncCamera();
   }
 
   public getHeadingDeg(): number {
-    // 0 = North (-Z), 90 = East (+X), 180 = South (+Z), 270 = West (-X)
     const deg = ((-this.yaw * 180) / Math.PI) % 360;
     return (deg + 360) % 360;
   }
@@ -92,9 +95,15 @@ export class ExplorerController {
   public fixedUpdate(dt: number): void {
     if (!this.active || !this.physics.isReady()) return;
 
-    const forward = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+    if (this.jumpCooldown > 0) {
+      this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
+    }
+
+    const forward =
+      (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
       (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
-    const strafe = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
+    const strafe =
+      (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
 
     const speed =
@@ -115,17 +124,26 @@ export class ExplorerController {
     }
 
     if (this.grounded) {
-      this.verticalVelocity = -0.5;
-      if (this.keys.has('Space')) {
+      // Firm downward gravity bias keeps feet planted on slopes, stairs, and bridges
+      this.verticalVelocity = -1.8;
+      if (this.keys.has('Space') && this.jumpCooldown <= 0) {
         this.verticalVelocity = WORLD_CONFIG.jumpVelocity;
         this.grounded = false;
+        this.jumpCooldown = 0.28;
       }
     } else {
       this.verticalVelocity += WORLD_CONFIG.gravity * dt;
-      this.verticalVelocity = Math.max(-42, this.verticalVelocity);
+      this.verticalVelocity = Math.max(-36, Math.min(WORLD_CONFIG.jumpVelocity, this.verticalVelocity));
     }
 
+    const prevY = this.physics.getPlayerPosition().y;
     const res = this.physics.movePlayer(moveX, this.verticalVelocity * dt, moveZ);
+
+    // Cancel upward velocity immediately if head hits a ceiling
+    if (this.verticalVelocity > 0 && res.y <= prevY + 0.002) {
+      this.verticalVelocity = 0;
+    }
+
     this.grounded = res.grounded;
     this.syncCamera();
   }
@@ -154,6 +172,10 @@ export class ExplorerController {
     this.keys.delete(e.code);
   };
 
+  private readonly handleBlur = (): void => {
+    this.keys.clear();
+  };
+
   private readonly handleMouseMove = (e: MouseEvent): void => {
     if (!this.active || !this.pointerLocked) return;
     this.yaw -= e.movementX * this.sensitivity;
@@ -164,12 +186,16 @@ export class ExplorerController {
 
   private readonly handlePointerLockChange = (): void => {
     this.pointerLocked = document.pointerLockElement === this.domElement;
+    if (!this.pointerLocked) {
+      this.keys.clear();
+    }
     this.onPointerLockChangeCb?.(this.pointerLocked);
   };
 
   public dispose(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('mousemove', this.handleMouseMove);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
   }

@@ -117,4 +117,51 @@ describe('VEYRA V2.7 World Content Streaming, 3-State LOD & Complete GPU Resourc
     streamer.dispose();
     assets.dispose();
   });
+
+  it('automatically refreshes an already-active detailed district once asynchronously loaded regional GLBs arrive', async () => {
+    const heightmap = new VeyraHeightmap(202607);
+    const assets = new AssetManager();
+
+    let resolveAsyncLoad!: () => void;
+    const gate = new Promise<void>((res) => {
+      resolveAsyncLoad = res;
+    });
+
+    const loadSpy = vi.spyOn(assets.glb, 'loadModel').mockImplementation(async (id: string) => {
+      await gate;
+      const g = new THREE.Group();
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(2, 2, 2),
+        new THREE.MeshStandardMaterial({ color: 0x22aa44 })
+      );
+      mesh.name = `async_loaded_${id}`;
+      g.add(mesh);
+      assets.glb.registerTemplate(id, g);
+      return g;
+    });
+
+    const streamer = new WorldContentStreamer(heightmap, QUALITY_PRESETS.medium, assets);
+
+    // Arrive directly at Pineglass Village (-1200, -1500) BEFORE async Frostpeak GLBs finish loading
+    streamer.update(-1200, -1500, 0.016, true);
+    const hasLoadedMesh = () => {
+      let found = false;
+      streamer.group.traverse((obj) => {
+        if (obj.name === 'async_loaded_chalet_module') found = true;
+      });
+      return found;
+    };
+    expect(hasLoadedMesh()).toBe(false);
+
+    // Resolve async GLB loads and flush promise queue
+    resolveAsyncLoad();
+    await new Promise((r) => setTimeout(r, 25));
+
+    // WorldContentStreamer must have automatically rebuilt Pineglass Village with the real GLB mesh!
+    expect(hasLoadedMesh()).toBe(true);
+
+    loadSpy.mockRestore();
+    streamer.dispose();
+    assets.dispose();
+  });
 });

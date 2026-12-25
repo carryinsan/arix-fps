@@ -32,7 +32,7 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = label;
   };
 
-  setProgress(8, 'Constructing 5 × 5 km Veyra V3.6 world architecture...');
+  setProgress(8, 'Constructing 5 × 5 km Veyra V3.9 world architecture...');
 
   let hud: ExplorerHUD | null = null;
 
@@ -264,7 +264,7 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((err) => {
-  console.error('VEYRA V3.6 initialization failed:', err);
+  console.error('VEYRA V3.9 initialization failed:', err);
   const status = document.getElementById('loading-status');
   if (status) {
     status.textContent = `Initialization error: ${err instanceof Error ? err.message : String(err)}`;

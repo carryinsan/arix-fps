@@ -1,5 +1,5 @@
 /**
- * VEYRA V3.6 Browser Visual Regression & Integration QA Runner
+ * VEYRA V3.9 Browser Visual Regression & Integration QA Runner
  *
  * Usage (after `npm run build && npm run preview`):
  *   1. Capture approved reference baselines:
@@ -179,7 +179,7 @@ async function run() {
     }, poiId);
     await page.waitForTimeout(1200);
 
-    const shotName = `v3.6_${poiId}.png`;
+    const shotName = `v3.9.0_${poiId}.png`;
     const actualPath = path.join(outDir, shotName);
     const baselinePath = path.join(baselineDir, shotName);
     const actualBuf = await page.screenshot({ path: actualPath });
@@ -214,7 +214,7 @@ async function run() {
   if (!report || !Array.isArray(report.waypoints) || report.waypoints.length !== 5 || report.overall.totalFrames <= 0) {
     errors.push('Benchmark execution failed or returned incomplete waypoint/frame data.');
   } else {
-    const reportPath = path.join(outDir, 'veyra-v3.6-gpu-report.json');
+    const reportPath = path.join(outDir, 'veyra-v3.9.0-gpu-report.json');
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
     console.log(
       `Saved GPU report (${reportPath}): Avg ${report.overall.avgFps} FPS | 1% Low ${report.overall.onePercentLowFps} FPS | P99 ${report.overall.p99Fps} FPS`
@@ -228,11 +228,11 @@ async function run() {
 
   const allFailures = [...failedRequests, ...errors, ...visualFailures];
   if (allFailures.length > 0) {
-    console.error('VEYRA V3.6 Visual & Integration QA FAILED:\n- ' + allFailures.join('\n- '));
+    console.error('VEYRA V3.9 Visual & Integration QA FAILED:\n- ' + allFailures.join('\n- '));
     process.exit(1);
   }
 
-  console.log('VEYRA V3.6 Visual Regression & Browser Integration QA PASSED (0 errors, 0 failed requests).');
+  console.log('VEYRA V3.9 Visual Regression & Browser Integration QA PASSED (0 errors, 0 failed requests).');
 }
 
 run().catch((err) => {

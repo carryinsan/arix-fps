@@ -26,7 +26,7 @@ interface GLTFJson {
   buffers?: Array<{ byteLength?: number }>;
 }
 
-describe('VEYRA V3.7 Bundled 14-GLB & 28-PNG PBR Asset Pipeline, GLTFLoader Integration & Deployment Budget', () => {
+describe('VEYRA V3.9 Bundled 14-GLB & 28-PNG PBR Asset Pipeline, GLTFLoader Integration & Deployment Budget', () => {
   it('parses all 14 manifest GLB files (JSON + BIN chunks) and enforces V3 triangle & bounds integrity', () => {
     const entries = Object.values(MODEL_MANIFEST);
     expect(entries.length).toBe(V3_ASSET_BUDGET.expectedModelCount);
@@ -218,6 +218,6 @@ describe('VEYRA V3.7 Bundled 14-GLB & 28-PNG PBR Asset Pipeline, GLTFLoader Inte
       }
       if ((gltf.images?.length ?? 0) > 0) embeddedTextureModels++;
     }
-    expect(embeddedTextureModels).toBeGreaterThanOrEqual(12);
+    expect(embeddedTextureModels).toBe(14);
   });
 });

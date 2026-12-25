@@ -7,7 +7,8 @@ import {
   StructureBuilder,
   type ColliderBox
 } from './ModularKits';
-import { InteriorBuilder, V3_WALK_IN_INTERIORS } from '../architecture/Interiors';
+import { InteriorBuilder } from '../architecture/Interiors';
+import { getEnterableBuildingsForPOI } from '../architecture/BuildingRegistry';
 
 export interface BuiltDistrict {
   poiId: string;
@@ -54,6 +55,9 @@ export class POIGenerator {
       this.buildSimplifiedSilhouette(poi, b);
     } else {
       this.buildDetailedDistrict(poi, b, animatedObjects);
+      for (const spec of getEnterableBuildingsForPOI(poi.id)) {
+        InteriorBuilder.buildEnterableBuilding(b, this.palette, spec);
+      }
     }
 
     return {
@@ -117,15 +121,6 @@ export class POIGenerator {
       // 09. Meridian City — 340m Metropolitan District with articulated skyscrapers, street grid, sidewalks & lamps
       case 'meridian-city': {
         // V3.1.0 Meridian City Showcase: walk-in Central Lobby, commercial shopfront avenue & residential towers
-        InteriorBuilder.buildWalkInHall(
-          b,
-          p,
-          V3_WALK_IN_INTERIORS[0],
-          p.stoneMasonry,
-          p.concrete,
-          p.darkConcrete,
-          'lobby'
-        );
         b.addGLBAsset('residential_tower', -58, 0, -48, 0, 1.0, [7, 17, 6]);
         b.addGLBAsset('residential_tower', 58, 0, -48, Math.PI, 1.0, [7, 17, 6]);
         b.addGLBAsset('shopfront_block', -38, 0, 52, 0, 1.0, [8, 5.5, 5.5]);
@@ -233,16 +228,6 @@ export class POIGenerator {
 
       // 11. Lantern Market — Dense bazaar district with multi-level shopfronts, awnings & lanterns
       case 'lantern-market': {
-        // V3.1.1 Lantern Market accessible covered hall interior
-        InteriorBuilder.buildWalkInHall(
-          b,
-          p,
-          V3_WALK_IN_INTERIORS[1],
-          p.plaster,
-          p.stoneMasonry,
-          p.terracotta,
-          'market'
-        );
         b.addGLBAsset('shopfront_block', -28, 0, -18, 0, 1.0, [8, 5.5, 5.5]);
         b.addGLBAsset('shopfront_block', 28, 0, -18, 0, 1.0, [8, 5.5, 5.5]);
         b.addBox(0, -1, 0, 118, 1.4, 118, p.stoneMasonry, false);
@@ -269,16 +254,6 @@ export class POIGenerator {
 
       // 12. Greenline Gardens — Grand glass botanical conservatory, reflecting pools & pergolas
       case 'greenline-gardens': {
-        // V3.1.1 Greenline Gardens accessible Glass Botanical Conservatory
-        InteriorBuilder.buildWalkInHall(
-          b,
-          p,
-          V3_WALK_IN_INTERIORS[2],
-          p.stoneMasonry,
-          p.sidewalk,
-          p.glassDome,
-          'conservatory'
-        );
         b.addBox(0, -1, 0, 126, 1.4, 126, p.sidewalk, false);
         b.addCylinder(0, 0.4, 0, 26, 27, 9, 24, p.whiteStucco, true);
         b.addDome(0, 9.4, 0, 26.2, p.glassDome);

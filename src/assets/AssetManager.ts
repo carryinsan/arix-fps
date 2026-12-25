@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import { MODEL_MANIFEST, TEXTURE_MANIFEST } from './AssetManifest';
 import { VeyraGLBLoader } from './GLBLoader';
 import { TextureManager } from './TextureManager';
+import { AssetStreamingQueue } from '../world/streaming/AssetStreamingQueue';
 
 export interface AssetStats {
   manifestModels: number;
@@ -13,31 +14,37 @@ export interface AssetStats {
 }
 
 /**
- * Central V2.6 AssetManager coordinating GLB model loading, 512×512 PNG PBR TextureManager,
- * preloading of core district assets, telemetry, and deterministic GPU disposal.
+ * Central V3 AssetManager coordinating GLB model loading, 1024px/512px PNG PBR TextureManager,
+ * priority-queued preloading of core district assets, telemetry, and deterministic GPU disposal.
  */
 export class AssetManager {
   public readonly glb: VeyraGLBLoader;
   public readonly textures: TextureManager;
+  private readonly streamQueue: AssetStreamingQueue;
 
   constructor(renderer?: THREE.WebGLRenderer) {
     this.glb = new VeyraGLBLoader();
     this.textures = new TextureManager(renderer);
+    this.streamQueue = new AssetStreamingQueue(4);
   }
 
-  /** Preloads the bundled core GLB models into memory cache without blocking startup on errors. */
+  /** Preloads the bundled core GLB models with Meridian landmarks prioritized first. */
   public async preloadCoreAssets(
     onProgress?: (loaded: number, total: number) => void
   ): Promise<void> {
-    const ids = Object.keys(MODEL_MANIFEST);
+    const entries = Object.values(MODEL_MANIFEST);
     let done = 0;
-    await Promise.all(
-      ids.map(async (id) => {
-        await this.glb.loadModel(id);
+
+    for (const entry of entries) {
+      const priority = entry.regionTags.includes('meridian') ? 10 : entry.category === 'landmarks' ? 8 : 5;
+      this.streamQueue.enqueue(entry.id, priority, async () => {
+        await this.glb.loadModel(entry.id);
         done++;
-        onProgress?.(done, ids.length);
-      })
-    );
+        onProgress?.(done, entries.length);
+      });
+    }
+
+    await this.streamQueue.drain();
   }
 
   public getStats(): AssetStats {
@@ -54,6 +61,7 @@ export class AssetManager {
   }
 
   public dispose(): void {
+    this.streamQueue.clear();
     this.glb.dispose();
     this.textures.dispose();
   }

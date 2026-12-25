@@ -32,7 +32,7 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = label;
   };
 
-  setProgress(8, 'Constructing 5 × 5 km Veyra V2.8 world architecture...');
+  setProgress(8, 'Constructing 5 × 5 km Veyra V3.6 world architecture...');
 
   let hud: ExplorerHUD | null = null;
 
@@ -164,7 +164,7 @@ async function bootstrap(): Promise<void> {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'veyra-v2.8-gpu-report.json';
+      a.download = 'veyra-v3.6-gpu-report.json';
       a.click();
       URL.revokeObjectURL(url);
     } catch {
@@ -264,7 +264,7 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((err) => {
-  console.error('VEYRA V2.8 initialization failed:', err);
+  console.error('VEYRA V3.6 initialization failed:', err);
   const status = document.getElementById('loading-status');
   if (status) {
     status.textContent = `Initialization error: ${err instanceof Error ? err.message : String(err)}`;

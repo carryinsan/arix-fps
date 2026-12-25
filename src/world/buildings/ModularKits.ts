@@ -59,6 +59,8 @@ export class ArchitecturalPalette {
   public readonly timber: THREE.MeshStandardMaterial;
   public readonly darkRoof: THREE.MeshStandardMaterial;
   public readonly adobe: THREE.MeshStandardMaterial;
+  public readonly sandstone: THREE.MeshStandardMaterial;
+  public readonly plaster: THREE.MeshStandardMaterial;
   public readonly solar: THREE.MeshStandardMaterial;
   public readonly glowingBeacon: THREE.MeshStandardMaterial;
   public readonly lanternGlow: THREE.MeshStandardMaterial;
@@ -112,6 +114,8 @@ export class ArchitecturalPalette {
           roughness: 0.9
         })
       );
+      this.sandstone = assets.textures.getPBRMaterial('sandstone');
+      this.plaster = assets.textures.getPBRMaterial('plaster');
     } else {
       this.concrete = this.trackOwned(new THREE.MeshStandardMaterial({ color: 0xb8bdc2, roughness: 0.86, metalness: 0.06 }));
       this.darkConcrete = this.trackOwned(new THREE.MeshStandardMaterial({ color: 0x676d75, roughness: 0.9, metalness: 0.08 }));
@@ -123,6 +127,8 @@ export class ArchitecturalPalette {
       this.timber = this.trackOwned(new THREE.MeshStandardMaterial({ color: 0x6b472b, roughness: 0.9, metalness: 0.02 }));
       this.asphalt = this.trackOwned(new THREE.MeshStandardMaterial({ color: 0x2c3037, roughness: 0.9, metalness: 0.05 }));
       this.sidewalk = this.trackOwned(new THREE.MeshStandardMaterial({ color: 0xcfd4da, roughness: 0.9, metalness: 0.04 }));
+      this.sandstone = this.trackOwned(new THREE.MeshStandardMaterial({ color: 0xb8704b, roughness: 0.9, metalness: 0.04 }));
+      this.plaster = this.trackOwned(new THREE.MeshStandardMaterial({ color: 0xe6dfd2, roughness: 0.82, metalness: 0.03 }));
     }
 
     this.glassDome = this.trackOwned(new THREE.MeshStandardMaterial({

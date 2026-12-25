@@ -1,38 +1,42 @@
-# VEYRA Island — Asset Licensing & Provenance (`ASSETS_LICENSE.md`)
+# VEYRA V3.6.0 — Asset Licensing, Provenance & Budget Manifest
 
-All bundled 3D models (`.glb`) and PBR surface textures (`.png`) in `public/assets/` are original project assets authored specifically for **VEYRA Island (V2.8)** and dedicated to the public domain under **CC0 1.0 Universal (CC0-1.0)**.
+All 3D models and PBR texture maps shipped in `public/assets/` are original procedural static assets authored specifically for the **VEYRA Island** project and released under the **MIT License** (free for commercial and non-commercial use, modification, and static redistribution on GitHub and Vercel).
 
-No third-party copyrighted textures, scanned photogrammetry packs, or restricted commercial models are bundled in this repository.
+## Verified Asset Inventory (`public/assets/` — ~6.5 MB total)
 
-## 1. Bundled 3D Models (`public/assets/models/` — 7 GLB Files)
+### 1. Binary glTF 2.0 (`.glb`) 3D Models — 12 Static Assets
 
-All 7 models are valid binary **glTF 2.0 (`.glb`)** files containing unrigged, multi-primitive static modular geometry (single node/mesh, vertex normals, and PBR `metallicRoughness` materials; no skeletal rigs or animations).
+| Asset ID | Path | Triangles | Category | Primary Regions |
+| :--- | :--- | :---: | :--- | :--- |
+| `skyscraper_module` | `public/assets/models/skyscraper_module.glb` | 1,188 | Building | Meridian Basin |
+| `residential_tower` | `public/assets/models/residential_tower.glb` | 1,536 | Building | Meridian Basin |
+| `shopfront_block` | `public/assets/models/shopfront_block.glb` | 432 | Building | Meridian, Glasswater, Suncoast |
+| `clocktower_hero` | `public/assets/models/clocktower_hero.glb` | 390 | Landmark | Meridian Basin (Clocktower Plaza) |
+| `chalet_module` | `public/assets/models/chalet_module.glb` | 276 | Building | Frostpeak Highlands |
+| `observatory_dome` | `public/assets/models/observatory_dome.glb` | 870 | Landmark | Frostpeak Highlands |
+| `cargo_crane` | `public/assets/models/cargo_crane.glb` | 324 | Industrial | Glasswater, Emberline |
+| `shipping_container` | `public/assets/models/shipping_container.glb` | 468 | Industrial | Glasswater, Emberline, Suncoast |
+| `street_lamp` | `public/assets/models/street_lamp.glb` | 120 | Prop | All 5 regions |
+| `park_bench` | `public/assets/models/park_bench.glb` | 228 | Prop | All 5 regions |
+| `alpine_pine` | `public/assets/models/alpine_pine.glb` | 246 | Foliage | Frostpeak Highlands |
+| `tropical_palm` | `public/assets/models/tropical_palm.glb` | 702 | Foliage | Suncoast Peninsula |
 
-| Asset ID | Path | Triangles | License | Provenance |
-| --- | --- | --- | --- | --- |
-| `skyscraper_module` | `public/assets/models/architecture/skyscraper_module.glb` | 588 | CC0-1.0 | Original VEYRA static modular multi-tier tower |
-| `chalet_module` | `public/assets/models/architecture/chalet_module.glb` | 212 | CC0-1.0 | Original VEYRA static modular alpine chalet |
-| `street_lamp` | `public/assets/models/props/street_lamp.glb` | 92 | CC0-1.0 | Original VEYRA static modular civic lamppost |
-| `park_bench` | `public/assets/models/props/park_bench.glb` | 168 | CC0-1.0 | Original VEYRA static modular slatted bench |
-| `shipping_container` | `public/assets/models/props/shipping_container.glb` | 240 | CC0-1.0 | Original VEYRA static modular corrugated ISO container |
-| `alpine_pine` | `public/assets/models/vegetation/alpine_pine.glb` | 140 | CC0-1.0 | Original VEYRA static modular alpine conifer |
-| `tropical_palm` | `public/assets/models/vegetation/tropical_palm.glb` | 340 | CC0-1.0 | Original VEYRA static modular coastal palm |
+### 2. Tileable 8-Bit PNG PBR Texture Library — 28 Maps across 9 Material Sets
 
-## 2. Bundled PBR Texture Library (`public/assets/textures/` — 22 PNG Files)
+**Hero Material Sets (1024 × 1024 px — 20 maps):**
+- `asphalt/` (3 maps): `albedo.png`, `normal.png`, `roughness.png`
+- `concrete/` (4 maps): `albedo.png`, `normal.png`, `roughness.png`, `ao.png`
+- `glass/` (4 maps): `albedo.png`, `normal.png`, `roughness.png`, `metalness.png`
+- `metal/` (3 maps): `albedo.png`, `normal.png`, `roughness.png`
+- `stone/` (3 maps): `albedo.png`, `normal.png`, `roughness.png`
+- `timber/` (3 maps): `albedo.png`, `normal.png`, `roughness.png`
 
-All **22** texture maps are **512 × 512, 8-bit PNG** tileable PBR maps, matched 1:1 with `TEXTURE_MANIFEST` in `src/assets/AssetManifest.ts` and verified programmatically by `src/tests/assets.test.ts`.
+**Regional & Terrain Material Sets (512 × 512 px — 8 maps):**
+- `terrain/` (2 maps): `detail_albedo.png`, `detail_normal.png`
+- `sandstone/` (3 maps): `albedo.png`, `normal.png`, `roughness.png`
+- `plaster/` (3 maps): `albedo.png`, `normal.png`, `roughness.png`
 
-| Material Set | Maps Included | Count | Resolution | License |
-| --- | --- | --- | --- | --- |
-| `asphalt` | `albedo.png`, `normal.png`, `roughness.png` | 3 | 512 × 512 | CC0-1.0 |
-| `concrete` | `albedo.png`, `ao.png`, `normal.png`, `roughness.png` | 4 | 512 × 512 | CC0-1.0 |
-| `glass` | `albedo.png`, `emissive.png`, `normal.png`, `roughness.png` | 4 | 512 × 512 | CC0-1.0 |
-| `metal` | `albedo.png`, `normal.png`, `roughness.png` | 3 | 512 × 512 | CC0-1.0 |
-| `stone` | `albedo.png`, `normal.png`, `roughness.png` | 3 | 512 × 512 | CC0-1.0 |
-| `terrain` | `normal.png`, `roughness.png` | 2 | 512 × 512 | CC0-1.0 |
-| `timber` | `albedo.png`, `normal.png`, `roughness.png` | 3 | 512 × 512 | CC0-1.0 |
-| **Total** | | **22** | **512 × 512** | **CC0-1.0** |
-
-## 3. Replacing with External CC0 / Studio Assets in V3
-
-`src/assets/AssetManifest.ts` is structured so bundled `.glb` and `.png` assets can be replaced progressively with higher-detail Blender exports and 2K close-up PBR packs in V3. Record external source URLs, authors, and licenses in this file whenever third-party assets are added.
+## Hosting & Compatibility Guardrails
+- **GitHub single-file limit**: All individual assets are well under the 50 MiB warning / 100 MiB hard limit.
+- **Vercel Hobby static deployment**: Total `public/assets/` footprint (~6.5 MB) stays comfortably within the 100 MB static budget enforced by `src/quality/AssetBudget.ts`.
+- **Format**: Standard 8-bit PNG and uncompressed binary glTF 2.0 (`.glb`) for universal WebGL2 compatibility without requiring external WASM transcoders.

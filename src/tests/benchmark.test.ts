@@ -6,7 +6,7 @@ import {
   summarizeSamples
 } from '../quality/BenchmarkRunner';
 
-describe('VEYRA V2.8 Deterministic 5-Region GPU Benchmark Runner & Percentile Math', () => {
+describe('VEYRA V3.6 Deterministic 5-Region GPU Benchmark Runner & Percentile Math', () => {
   it('computes exact nearest-rank percentile indices for integer and non-integer positions', () => {
     expect(nearestRankIndex(100, 0.95)).toBe(94); // 95th sorted item (0-indexed)
     expect(nearestRankIndex(100, 0.99)).toBe(98); // 99th sorted item (0-indexed)
@@ -74,6 +74,6 @@ describe('VEYRA V2.8 Deterministic 5-Region GPU Benchmark Runner & Percentile Ma
     expect(report.overall.onePercentLowFps).toBe(60);
     expect(report.overall.p99Fps).toBe(60);
     expect(report.methodology.percentileMethod).toBe('nearest-rank (ceil(p * n) - 1)');
-    expect(report.version).toContain('2.8');
+    expect(report.version).toContain('3.6');
   });
 });

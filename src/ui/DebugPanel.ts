@@ -1,7 +1,7 @@
 import type { EngineTelemetry } from '../engine/WorldEngine';
 
 /**
- * V2.8 Toggleable Performance, Streaming, Asset & Physics Telemetry Panel (F3)
+ * V3.6 Toggleable Performance, Streaming, Asset & Physics Telemetry Panel (F3)
  * with built-in 5-Region GPU Benchmark trigger.
  */
 export class DebugPanel {
@@ -33,7 +33,7 @@ export class DebugPanel {
   public update(t: EngineTelemetry): void {
     if (!this.visible) return;
     this.panelEl.innerHTML = `
-      <div class="debug-title">VEYRA V2.8 TELEMETRY (F3)</div>
+      <div class="debug-title">VEYRA V3.6 TELEMETRY (F3)</div>
       <div class="debug-row"><span>FPS (1% Low)</span><strong>${t.fps} (${t.onePercentLowFps})</strong></div>
       <div class="debug-row"><span>Frame (P95)</span><strong>${t.frameTimeMs}ms (${t.p95FrameMs}ms)</strong></div>
       <div class="debug-row"><span>Draw Calls</span><strong>${t.drawCalls}</strong></div>

@@ -9,6 +9,7 @@ import {
 import { VeyraRenderer } from './Renderer';
 import { VeyraCamera } from './Camera';
 import { VeyraLighting } from './Lighting';
+import { EnvironmentLighting } from '../rendering/EnvironmentLighting';
 import { AssetManager, type AssetStats } from '../assets/AssetManager';
 import { VeyraHeightmap } from '../world/terrain/Heightmap';
 import { ChunkStreamer } from '../world/streaming/ChunkStreamer';
@@ -55,7 +56,7 @@ export interface EngineTelemetry {
 }
 
 /**
- * V2.8 Master WorldEngine coordinating Three.js rendering, AssetManager (GLB + 512px PBR PNGs),
+ * V3.6 Master WorldEngine coordinating Three.js rendering, AssetManager (GLB + 512px PBR PNGs),
  * ChunkStreamer (16x16 terrain), WorldContentStreamer (20 districts + LOD + safe disposal),
  * WeatherSystem, OrbitInspector (3D World Inspection), and Rapier 3D physics.
  */
@@ -66,6 +67,7 @@ export class WorldEngine {
   public readonly veyraCamera: VeyraCamera;
   public readonly assets: AssetManager;
   public readonly lighting: VeyraLighting;
+  public readonly envLighting: EnvironmentLighting;
   public readonly regionSystem: RegionSystem;
   public readonly physics: PhysicsWorld;
   public readonly controller: ExplorerController;
@@ -109,6 +111,7 @@ export class WorldEngine {
       this.quality.fov
     );
     this.lighting = new VeyraLighting(this.scene, this.quality);
+    this.envLighting = new EnvironmentLighting(this.scene, this.veyraRenderer.renderer);
     this.regionSystem = new RegionSystem(this.heightmap);
     this.physics = new PhysicsWorld(this.heightmap);
 
@@ -165,7 +168,7 @@ export class WorldEngine {
   }
 
   public async init(onProgress?: (pct: number, label: string) => void): Promise<void> {
-    onProgress?.(20, 'Preloading bundled V2.8 GLB models & 512px PBR textures...');
+    onProgress?.(20, 'Preloading bundled V3.6 GLB models & 512px PBR textures...');
     await this.assets.preloadCoreAssets();
 
     onProgress?.(48, 'Initializing Rapier 3D WebAssembly physics...');
@@ -178,7 +181,7 @@ export class WorldEngine {
     this.chunkStreamer.update(0, 0, true);
     this.contentStreamer.update(0, 0, 0.016, true);
 
-    onProgress?.(100, 'Veyra V2.8 World Quality Assurance Edition ready.');
+    onProgress?.(100, 'Veyra V3.6 World Quality Assurance Edition ready.');
     this.lastTime = performance.now();
     this.loop(this.lastTime);
   }
@@ -350,6 +353,8 @@ export class WorldEngine {
     this.chunkStreamer.update(focusPos.x, focusPos.z, false);
     this.contentStreamer.update(focusPos.x, focusPos.z, dt, false);
     this.lighting.update(camPos);
+    this.envLighting.update(this.lighting.daylightFactor);
+    this.vegetation.update(this.elapsed);
 
     const regionId = this.heightmap.getDominantRegion(focusPos.x, focusPos.z);
     this.regionSystem.updateAtmosphere(
@@ -452,6 +457,7 @@ export class WorldEngine {
     this.weatherSystem.dispose();
     this.regionSystem.dispose();
     this.lighting.dispose();
+    this.envLighting.dispose();
     this.assets.dispose();
     this.physics.dispose();
     this.veyraRenderer.dispose();

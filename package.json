@@ -1,8 +1,8 @@
 {
   "name": "veyra-map-explorer",
-  "version": "2.8.0",
+  "version": "3.6.0",
   "private": true,
-  "description": "VEYRA Island — Original 3D Battle-Royale-Style Island World (V2.8 Final Reliability Release)",
+  "description": "VEYRA Island \u2014 V3.6.0 Living World Edition (5x5 km 3D Island, 20 Districts, 12 GLBs, 28 PBR Maps, Walk-In Interiors, Rapier 3D)",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -7,6 +7,7 @@ import {
 import { POI_DATA } from '../locations/poi.data';
 import { distanceToPolyline, type VeyraHeightmap } from '../terrain/Heightmap';
 import { SeededNoise } from '../terrain/Noise';
+import { FoliageWind } from './FoliageWind';
 
 interface TreePlacement {
   x: number;
@@ -27,6 +28,7 @@ export class VegetationSystem {
   public readonly group: THREE.Group;
   private readonly heightmap: VeyraHeightmap;
   private meshes: THREE.InstancedMesh[] = [];
+  private readonly wind = new FoliageWind();
 
   constructor(heightmap: VeyraHeightmap, quality: QualitySettings) {
     this.heightmap = heightmap;
@@ -206,6 +208,7 @@ export class VegetationSystem {
       roughness: 0.86,
       flatShading: true
     });
+    this.wind.applyToMaterial(canopyMat, 0.22);
 
     const trunkMesh = new THREE.InstancedMesh(trunkGeom, trunkMat, items.length);
     const canopyMesh = new THREE.InstancedMesh(canopyGeom, canopyMat, items.length);
@@ -232,6 +235,10 @@ export class VegetationSystem {
     canopyMesh.instanceMatrix.needsUpdate = true;
     this.group.add(trunkMesh, canopyMesh);
     this.meshes.push(trunkMesh, canopyMesh);
+  }
+
+  public update(elapsedSeconds: number): void {
+    this.wind.update(elapsedSeconds);
   }
 
   public dispose(): void {

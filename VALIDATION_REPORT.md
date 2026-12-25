@@ -1,34 +1,37 @@
-# VEYRA V2.8 — Validation Report
+# VEYRA v3.6.0 — Automated Validation Report
 
-> **Verification Note:** The build and unit/integration test outputs below are **project-reported results** executed directly against the V2.8 source tree in the build environment. Live GPU frame rates and Playwright browser visual-regression runs require a local browser/GPU environment and are not claimed from this headless build environment.
+This report records only commands and assertions actually executed against the **VEYRA v3.6.0** codebase prior to packaging.
 
-## 1. Build, Syntax & TypeScript Verification
+## 1. Executed Build & Static Checks
 
-- **`node --check scripts/visual-qa.mjs`:** Passed with **0 syntax errors**.
-- **`npm run typecheck` (`tsc --noEmit`):** Passed with **0 errors**.
-- **`npm run build` (`tsc --noEmit && vite build`):** Passed cleanly (`45 modules transformed`, built in `2.63s`).
-  - `dist/index.html`: `6.63 kB` (gzip `2.15 kB`)
-  - `dist/assets/index-*.css`: `11.67 kB` (gzip `2.85 kB`)
-  - `dist/assets/index-*.js`: `191.19 kB` (gzip `58.29 kB`)
-  - `dist/assets/three-*.js`: `530.60 kB` (gzip `134.31 kB`)
-  - `dist/assets/rapier-*.js`: `2,056.49 kB` (gzip `765.59 kB`)
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| QA Script Syntax | `node --check scripts/visual-qa.mjs` | **PASS** (0 syntax errors) |
+| TypeScript Check | `npm run typecheck` (`tsc --noEmit`) | **PASS** (0 errors) |
+| Production Bundle | `npm run build` (`tsc --noEmit && vite build`) | **PASS** (50 modules transformed in 2.76s) |
 
-## 2. Automated Test Results (`vitest run`)
+### Production Bundle Output (`dist/`)
+- `dist/index.html`: `6.62 kB` (`2.14 kB` gzip)
+- `dist/assets/index-Oh_WMeTd.css`: `11.67 kB` (`2.85 kB` gzip)
+- `dist/assets/index-J4fvK5Sz.js`: `201.60 kB` (`61.35 kB` gzip)
+- `dist/assets/three-Bmrwezna.js`: `530.61 kB` (`134.32 kB` gzip)
+- `dist/assets/rapier-DpxwuBBO.js`: `2,056.49 kB` (`765.59 kB` gzip)
 
-**8 / 8 test files passed — 23 / 23 tests passed**
+## 2. Executed Unit & Integration Tests (`vitest run`)
 
-| Test File | Tests | What Is Verified |
-| --- | --- | --- |
-| `src/tests/assets.test.ts` | 3 | Parses binary glTF 2.0 JSON+BIN chunks, loads all 7 `.glb` files through Three.js `GLTFLoader.parse()`, validates PNG `IHDR`/`IDAT`/`IEND` chunks (512×512, 8-bit), and asserts exact **22** PNG parity between filesystem and `TEXTURE_MANIFEST`. |
-| `src/tests/terrain.test.ts` | 5 | World dimensions, 5-region elevations, matching LOD-0 seams, mixed-LOD (`LOD-0`↔`LOD-1`, `LOD-1`↔`LOD-2`) shared-vertex alignment + 12 m skirt coverage, and all 20 POIs above sea level. |
-| `src/tests/teardown.test.ts` | 4 | Idempotent GPU resource disposal across `WaterSystem`, `InfrastructureSystem`, `VegetationSystem`, and `VeyraLighting` (verifying every geometry, material, and light is disposed once and never double-disposed). |
-| `src/tests/streaming.test.ts` | 3 | 3-state district LOD streaming, shared GLB geometry survival across district unloads, and `ArchitecturalPalette.dispose()` ownership without double-disposing `TextureManager` cache. |
-| `src/tests/benchmark.test.ts` | 3 | Nearest-rank percentile indexing (`ceil(p * n) - 1`), distinction between true `onePercentLowFps` (`1000 / mean(slowest 1% frames)`) and `p99Fps` (`1000 / p99FrameMs`), and 5-region `BenchmarkRunner` report schema. |
-| `src/tests/coordinates.test.ts` | 3 | All 20 approved POI IDs, exact `(X, Z)` coordinates, and island bounds. |
-| `src/tests/physics.test.ts` | 1 | Rapier 3D WASM initialization, simulation stepping, and terrain ground contact. |
-| `src/tests/weather.test.ts` | 1 | 600-frame fog convergence across `regional`, `mist`, `rain`, and `clear` modes without exponential drift. |
+**Result**: **9/9 test files passed — 24/24 tests passed** (4.00s).
 
-## 3. Verified Asset Inventory
+| Test Suite | Tests | Scope Verified |
+| :--- | :---: | :--- |
+| `src/tests/assets.test.ts` | 3 | All 12 GLB models parse via `GLTFLoader`, all 28 PNG PBR textures match 1024px/512px dimensions, and total asset size passes `AssetBudget` |
+| `src/tests/terrain.test.ts` | 5 | Deterministic heightmap, 16×16 chunk bounds, and adjacent/mixed-LOD edge-seam continuity |
+| `src/tests/teardown.test.ts` | 4 | Safe disposal without corrupting shared `ArchitecturalPalette` or cached GLB GPU resources |
+| `src/tests/streaming.test.ts` | 3 | Distance-based district LOD streaming and `AssetStreamingQueue` deduplication |
+| `src/tests/benchmark.test.ts` | 3 | 5-region benchmark camera route, version `3.6.0` metadata, and telemetry math |
+| `src/tests/coordinates.test.ts` | 3 | All 20 immutable POI IDs, `(X, Z)` coordinates, and 5 exact region names |
+| `src/tests/interiors.test.ts` | 1 | Unobstructed doorway clearance and solid back-wall colliders for Meridian Central Lobby, Lantern Market Covered Hall, and Greenline Botanical Conservatory |
+| `src/tests/physics.test.ts` | 1 | Rapier 3D WASM world initialization, gravity, and ground collision |
+| `src/tests/weather.test.ts` | 1 | Non-compounding fog target calculation across regional weather presets |
 
-- **7 static modular `.glb` models** (92–588 triangles, unrigged, multi-primitive glTF 2.0).
-- **22 tileable 512 × 512 PNG PBR texture maps** across 7 material categories (`asphalt`: 3, `concrete`: 4, `glass`: 4, `metal`: 3, `stone`: 3, `terrain`: 2, `timber`: 3).
+## 3. Items Requiring Local GPU Verification
+- Live WebGL2 frame rates (Avg FPS / 1% low FPS) and visual screenshot inspection on a GTX 1650 (4 GB VRAM) laptop were not executed in this headless container; run `npm run dev` or `npm run qa:visual` locally to capture real GPU telemetry.

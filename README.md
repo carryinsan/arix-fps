@@ -1,39 +1,42 @@
-# VEYRA Island — V2.8 Final Reliability Release
+# VEYRA — Living World Edition (v3.6.0)
 
-An original **5 × 5 km** 3D browser-based island world built with **TypeScript, Vite, Three.js, and Rapier 3D (WASM)**, deployable statically to GitHub + Vercel Hobby.
+**VEYRA** is an original 5,000 m × 5,000 m 3D browser-based island world built with **TypeScript 5.7**, **Three.js 0.170**, **Vite 6**, and **Rapier 3D 0.14 (WASM)**. It is engineered as a static frontend application deployable directly to GitHub and Vercel Hobby.
 
-> **Scope (Map & Environment Only):** V2.8 is the final pre-V3 reliability and QA maintenance release. Character models, combat, weapons, inventory, multiplayer, and backend databases remain intentionally out of scope.
+> **Scope**: V3.6.0 focuses strictly on world realism, architecture, interiors, lighting, vegetation, streaming, and performance reliability. Character models, combat, inventory, and multiplayer are reserved for future V4/V5 milestones.
 
-## What V2.8 Completes Over V2.7
+## Preserved World Foundation
+- **Island Dimensions**: `5000 m × 5000 m` (`-2500` to `+2500` on X and Z)
+- **Terrain Streaming**: `16 × 16` chunk grid (`312.5 m` per chunk) with 3 LOD levels and crack-free mixed-LOD edge stitching
+- **5 Geographical Regions**: `Frostpeak Highlands`, `Glasswater Coast`, `Meridian Basin`, `Emberline District`, `Suncoast Peninsula`
+- **20 Named POIs**: All 20 original POI IDs and `(X, Z)` coordinates preserved identically from V1–V2.8
+- **3 Exploration Modes**: 2D World Overview, First-Person Rapier Physics Exploration, and 3D Orbit Inspection
 
-1. **Engine-Wide GPU Resource Teardown (`WaterSystem.ts`, `InfrastructureSystem.ts`, `VegetationSystem.ts`, `Lighting.ts`, `WorldEngine.ts`)** — Added idempotent `dispose()` methods across every world subsystem (disposing geometries, materials, canvas textures, shadow maps, and detaching lights/sky/fog cleanly without double-disposing shared resources), wired into `WorldEngine.dispose()` and verified by `src/tests/teardown.test.ts`.
-2. **Genuine Visual Regression & Browser Integration QA (`scripts/visual-qa.mjs`)** — Upgraded the Playwright QA script with zero-dependency PNG pixel diffing against approved `qa-baselines/` images (configurable `--max-diff-pct` and `--channel-tol`), strict failure on failed network requests (`requestfailed`, HTTP `>= 400`), JavaScript/WebGL errors, missing baselines, or incomplete 5-region benchmark reports.
-3. **Corrected Benchmark Percentile & 1% Low Methodology (`src/quality/BenchmarkRunner.ts`)** — Uses nearest-rank percentile indexing (`clamp(ceil(p * n) - 1, 0, n - 1)`) and reports **both** true `onePercentLowFps` (`1000 / mean(slowest ceil(0.01 * n) frames)`) and percentile-derived `p99Fps` (`1000 / p99FrameMs`), alongside `p95FrameMs` and `p99FrameMs`.
-4. **Verified Asset Inventory Parity (`ASSETS_LICENSE.md`, `src/tests/assets.test.ts`)** — Corrected documentation to the exact verified count of **22** bundled 512 × 512 PNG texture maps across 7 material categories and **7** static modular `.glb` models, enforced 1:1 between filesystem and manifest in automated tests.
+## What's New in V3.0.0 – V3.6.0
+- **V3.0.0–V3.0.1 Asset & Budget Pipeline**: Expanded `public/assets/` to **12 multi-primitive static GLB models** (120–1,536 triangles) and **28 tileable PNG PBR textures** (6 hero sets at 1024×1024 + 3 regional/terrain sets at 512×512, ~6.5 MB total), plus `AssetBudget.ts` and `AssetStreamingQueue.ts`.
+- **V3.1.0–V3.1.1 Meridian Basin & Walk-In Interiors**: Upgraded Meridian City, Clocktower Plaza, Lantern Market, and Greenline Gardens with hero GLB architecture (`skyscraper_module`, `residential_tower`, `clocktower_hero`, `shopfront_block`) and **3 accessible walk-in interiors** (`Meridian Central Lobby`, `Lantern Market Covered Hall`, `Greenline Botanical Conservatory`) with verified unobstructed doorways and solid perimeter colliders.
+- **V3.2.0–V3.3.0 Four-Region Realism Pass**: Added regional `sandstone` and `plaster` PBR materials and wired `observatory_dome`, `chalet_module`, `cargo_crane`, `shipping_container`, `alpine_pine`, and `tropical_palm` across Frostpeak Highlands, Glasswater Coast, Emberline District, and Suncoast Peninsula.
+- **V3.4.0–V3.5.0 Atmospheric & Living World Systems**: Added PMREM `RoomEnvironment` image-based lighting (`EnvironmentLighting.ts`) for realistic reflections on glass and metal, plus GPU vertex-shader canopy sway (`FoliageWind.ts`) driven continuously in `WorldEngine`.
+- **V3.6.0 Release Hardening**: Full TypeScript check, 9 Vitest test suites (24 tests including walk-in doorway clearance and shared-resource disposal), clean Vite production build, and updated five-region browser visual QA script (`scripts/visual-qa.mjs`).
 
-## World Overview (Preserved Exactly)
-
-- **Dimensions:** 5,000 m × 5,000 m (`-2500` to `+2500` on X and Z, `16 × 16` streaming terrain chunks).
-- **5 Regions:** Frostpeak Highlands, Glasswater Coast, Meridian Basin, Emberline District, Suncoast Peninsula.
-- **20 Districts / POIs:** All 20 approved names, IDs, and `(X, Z)` coordinates preserved identically.
-- **3 Exploration Modes:** 2D Interactive Overview (Mode A), First-Person Rapier Physics Explorer (Mode B), and 3D Orbit World Inspection (Mode C).
-
-## Quick Start & Verification
+## Local Development & Verification
 
 ```bash
 npm install
-npm run dev          # Local development server
-npm run typecheck    # tsc --noEmit
-npm test             # vitest run (8 files, 23 tests)
-npm run build        # tsc --noEmit && vite build
+npm run dev          # Launch local Vite dev server
+npm run typecheck    # TypeScript check (tsc --noEmit)
+npm test             # Run all 9 Vitest test suites (24 tests)
+npm run build        # Production build (dist/)
 ```
 
-## Running Browser Visual Regression & GPU QA Locally
-
+### Optional Local Browser Visual QA (requires Playwright)
 ```bash
-npm run build && npm run preview
-# Capture approved reference baselines first:
-node scripts/visual-qa.mjs http://localhost:4173 --update-baselines
-# Run strict visual regression + network/WebGL/benchmark verification:
-node scripts/visual-qa.mjs http://localhost:4173 --max-diff-pct=1.5 --channel-tol=12
+npx playwright install chromium
+npm run qa:visual
 ```
+Captures screenshots and telemetry across all 5 regions into `qa-artifacts/`.
+
+## Deployment (GitHub + Vercel Hobby)
+- **Framework Preset**: Vite
+- **Build Command**: `npm run build`
+- **Output Directory**: `dist`
+- No backend server or environment secrets are required.

@@ -7,6 +7,7 @@ import {
   StructureBuilder,
   type ColliderBox
 } from './ModularKits';
+import { InteriorBuilder, V3_WALK_IN_INTERIORS } from '../architecture/Interiors';
 
 export interface BuiltDistrict {
   poiId: string;
@@ -115,6 +116,20 @@ export class POIGenerator {
 
       // 09. Meridian City — 340m Metropolitan District with articulated skyscrapers, street grid, sidewalks & lamps
       case 'meridian-city': {
+        // V3.1.0 Meridian City Showcase: walk-in Central Lobby, commercial shopfront avenue & residential towers
+        InteriorBuilder.buildWalkInHall(
+          b,
+          p,
+          V3_WALK_IN_INTERIORS[0],
+          p.stoneMasonry,
+          p.concrete,
+          p.darkConcrete,
+          'lobby'
+        );
+        b.addGLBAsset('residential_tower', -58, 0, -48, 0, 1.0, [7, 17, 6]);
+        b.addGLBAsset('residential_tower', 58, 0, -48, Math.PI, 1.0, [7, 17, 6]);
+        b.addGLBAsset('shopfront_block', -38, 0, 52, 0, 1.0, [8, 5.5, 5.5]);
+        b.addGLBAsset('shopfront_block', 38, 0, 52, 0, 1.0, [8, 5.5, 5.5]);
         // Paved downtown street grid & raised pedestrian sidewalks
         b.addBox(0, -1.2, 0, 290, 1.5, 290, p.asphalt, false);
         for (const sx of [-95, -35, 35, 95]) {
@@ -183,6 +198,10 @@ export class POIGenerator {
 
       // 10. Clocktower Plaza — Monumental civic square, colonnades, fountain & boulevard
       case 'clocktower-plaza': {
+        // V3.1.1 Clocktower Plaza hero GLB monument + shopfront colonnade
+        b.addGLBAsset('clocktower_hero', 0, 0, -18, 0, 1.0, [7, 27, 7]);
+        b.addGLBAsset('shopfront_block', -34, 0, 26, Math.PI * 0.5, 1.0, [5.5, 5.5, 8]);
+        b.addGLBAsset('shopfront_block', 34, 0, 26, -Math.PI * 0.5, 1.0, [5.5, 5.5, 8]);
         b.addBox(0, -1, 0, 132, 1.8, 132, p.sidewalk, true);
         // Stepped limestone plinth
         b.addBox(0, 0.8, 0, 32, 1.2, 32, p.stoneMasonry, true);
@@ -214,10 +233,22 @@ export class POIGenerator {
 
       // 11. Lantern Market — Dense bazaar district with multi-level shopfronts, awnings & lanterns
       case 'lantern-market': {
+        // V3.1.1 Lantern Market accessible covered hall interior
+        InteriorBuilder.buildWalkInHall(
+          b,
+          p,
+          V3_WALK_IN_INTERIORS[1],
+          p.plaster,
+          p.stoneMasonry,
+          p.terracotta,
+          'market'
+        );
+        b.addGLBAsset('shopfront_block', -28, 0, -18, 0, 1.0, [8, 5.5, 5.5]);
+        b.addGLBAsset('shopfront_block', 28, 0, -18, 0, 1.0, [8, 5.5, 5.5]);
         b.addBox(0, -1, 0, 118, 1.4, 118, p.stoneMasonry, false);
         for (let gx = -2; gx <= 2; gx++) {
           for (let gz = -2; gz <= 2; gz++) {
-            if (gx === 0 && gz === 0) continue;
+            if (gx === 0 && gz >= 0) continue;
             const lx = gx * 20;
             const lz = gz * 20;
             const h = 8 + ((Math.abs(gx * 3 + gz * 5)) % 3) * 4;
@@ -238,6 +269,16 @@ export class POIGenerator {
 
       // 12. Greenline Gardens — Grand glass botanical conservatory, reflecting pools & pergolas
       case 'greenline-gardens': {
+        // V3.1.1 Greenline Gardens accessible Glass Botanical Conservatory
+        InteriorBuilder.buildWalkInHall(
+          b,
+          p,
+          V3_WALK_IN_INTERIORS[2],
+          p.stoneMasonry,
+          p.sidewalk,
+          p.glassDome,
+          'conservatory'
+        );
         b.addBox(0, -1, 0, 126, 1.4, 126, p.sidewalk, false);
         b.addCylinder(0, 0.4, 0, 26, 27, 9, 24, p.whiteStucco, true);
         b.addDome(0, 9.4, 0, 26.2, p.glassDome);
@@ -258,6 +299,8 @@ export class POIGenerator {
 
       // 01. Cloudrest Observatory
       case 'cloudrest-observatory': {
+        // V3.2.0 Frostpeak Cloudrest Observatory hero dome GLB
+        b.addGLBAsset('observatory_dome', 28, 0, -24, 0.4, 1.0, [11, 11, 11]);
         b.addBox(0, -4, 0, 76, 5.5, 58, p.darkConcrete, true);
         b.addCylinder(0, 1.5, -4, 15, 16, 15, 24, p.whiteStucco, true);
         b.addDome(0, 16.5, -4, 15.2, p.whiteStucco);
@@ -348,6 +391,9 @@ export class POIGenerator {
 
       // 05. Northglass Port — Quay cranes, GLB shipping containers, warehouses & cargo vessel
       case 'northglass-port': {
+        // V3.2.0 Glasswater Northglass Port heavy gantry cranes
+        b.addGLBAsset('cargo_crane', -26, 0, 28, 0, 1.0, [18, 12, 6]);
+        b.addGLBAsset('cargo_crane', 26, 0, 28, 0, 1.0, [18, 12, 6]);
         b.addBox(0, -5, 0, 175, 6.5, 124, p.darkConcrete, true);
         for (const cx of [-48, 0, 48]) {
           b.addBox(cx - 8, 1.5, -40, 2.6, 38, 2.6, p.redSteel, true);
@@ -457,6 +503,10 @@ export class POIGenerator {
 
       // 13. Redstone Quarry
       case 'redstone-quarry': {
+        // V3.3.0 Emberline Redstone Quarry sandstone strata & gantry crane
+        b.addBox(-36, 4.0, -32, 34, 8, 22, p.sandstone, true);
+        b.addBox(36, 3.0, -28, 28, 6, 20, p.sandstone, true);
+        b.addGLBAsset('cargo_crane', 0, 0, -22, Math.PI * 0.5, 0.9, [6, 11, 16]);
         b.addBox(0, -2, 0, 46, 19, 28, p.steel, true);
         b.addCylinder(-28, -2, -16, 7.2, 7.2, 24, 14, p.redSteel, true);
         b.addCylinder(-28, -2, 6, 7.2, 7.2, 24, 14, p.redSteel, true);
@@ -542,6 +592,10 @@ export class POIGenerator {
 
       // 18. Palmgrove Resort
       case 'palmgrove-resort': {
+        // V3.3.0 Suncoast Palmgrove Resort oceanfront tower & palms
+        b.addGLBAsset('residential_tower', 0, 0, -32, 0, 0.9, [6.5, 15, 5.5]);
+        b.addGLBAsset('tropical_palm', -22, 0, 24, 0.3, 1.15);
+        b.addGLBAsset('tropical_palm', 22, 0, 24, 2.1, 1.1);
         b.addBox(0, -1, -20, 72, 24, 22, p.whiteStucco, true);
         b.addBox(-40, -1, 6, 22, 17, 42, p.whiteStucco, true);
         b.addBox(40, -1, 6, 22, 17, 42, p.whiteStucco, true);

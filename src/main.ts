@@ -33,7 +33,7 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = label;
   };
 
-  setProgress(8, 'Constructing 5 × 5 km VEYRA V6.0 100-Player Offline Battle Royale...');
+  setProgress(8, 'Constructing 5 × 5 km VEYRA V7.0 200-Player Battle Royale...');
 
   let hud: ExplorerHUD | null = null;
 
@@ -47,6 +47,7 @@ async function bootstrap(): Promise<void> {
   engine.onCombatTelemetry = (tel) => arsenalOverlay.updateCombatTelemetry(tel);
   engine.onMatchHUDUpdate = (hudState) => arsenalOverlay.updateMatchHUD(hudState);
   engine.onBotHitFeedback = (impact) => arsenalOverlay.showBotHitPopup(impact);
+  engine.onQuickActionToast = (msg) => arsenalOverlay.showToast(msg);
   const baseMapCanvas = renderTopographicBaseCanvas(engine.heightmap, 640);
 
   let selectedPoi: POIDefinition = POI_DATA[8]; // Meridian City showcase default
@@ -170,7 +171,7 @@ async function bootstrap(): Promise<void> {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'veyra-v3.6-gpu-report.json';
+      a.download = 'veyra-v7.0-gpu-report.json';
       a.click();
       URL.revokeObjectURL(url);
     } catch {
@@ -201,7 +202,7 @@ async function bootstrap(): Promise<void> {
   document.getElementById('btn-play-match')?.addEventListener('click', () => {
     switchToMode('first-person');
     engine.startBattleRoyaleMatch();
-    arsenalOverlay.showToast('100P Offline Match Launched! Press [SPACE] to jump from the plane!');
+    arsenalOverlay.showToast('200P Offline Match Launched! Press ANY KEY to jump from the plane!');
   });
 
   btnModeFp.addEventListener('click', () => {
@@ -246,10 +247,19 @@ async function bootstrap(): Promise<void> {
 
   engine.setTelemetryHandler((t) => {
     debugPanel.update(t);
+    const mh = engine.match.getHUDState();
+    const safeZone = {
+      centerX: mh.safeZoneCenterX,
+      centerZ: mh.safeZoneCenterZ,
+      radius: mh.safeZoneRadius,
+      active: mh.phase === 'active' || mh.phase === 'skydiving' || mh.phase === 'plane_drop'
+    };
+    const bots = engine.match.getBots();
+    overview.setMatchRadar(bots, safeZone);
     overview.setPlayerPosition(t.position.x, t.position.z);
     if (engine.getMode() === 'first-person') {
       hud?.update(t, selectedPoi);
-      miniMap.update(t.position.x, t.position.z, t.headingDeg, selectedPoi);
+      miniMap.update(t.position.x, t.position.z, t.headingDeg, selectedPoi, safeZone, bots);
     } else if (engine.getMode() === 'inspect-3d') {
       inspectCoordsEl.textContent = `X ${Math.round(t.position.x)}m • Y ${Math.round(t.position.y)}m • Z ${Math.round(t.position.z)}m  •  ${t.context.region.name} (${t.context.nearestPOI.name})`;
     }
@@ -277,7 +287,7 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((err) => {
-  console.error('VEYRA V5.0 initialization failed:', err);
+  console.error('VEYRA V7.0 initialization failed:', err);
   const status = document.getElementById('loading-status');
   if (status) {
     status.textContent = `Initialization error: ${err instanceof Error ? err.message : String(err)}`;

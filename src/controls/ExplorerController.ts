@@ -42,6 +42,7 @@ export class ExplorerController {
   public onUnstuck?: () => void;
   public onGlooWallRequest?: () => void;
   public onPlaneJumpRequest?: () => void;
+  public onQuickHealRequest?: () => void;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -349,6 +350,23 @@ export class ExplorerController {
     }
     this.keys.add(e.code);
 
+    // In Drop Plane: tapping ANY key (except Escape/F-keys/modifiers) drops immediately!
+    if (this.aerialLocked) {
+      const ignored =
+        e.code === 'Escape' ||
+        e.code.startsWith('F') && e.code.length > 1 ||
+        e.code.startsWith('Shift') ||
+        e.code.startsWith('Control') ||
+        e.code.startsWith('Alt') ||
+        e.code.startsWith('Meta');
+      if (!ignored && !e.repeat) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.onPlaneJumpRequest?.();
+      }
+      return;
+    }
+
     if (e.code === 'KeyV') {
       this.toggleCameraMode();
     } else if (e.code === 'KeyC') {
@@ -357,15 +375,11 @@ export class ExplorerController {
       this.onReloadRequest?.();
     } else if (e.code === 'KeyF') {
       e.preventDefault();
+      e.stopPropagation();
       if (!e.repeat) this.onGlooWallRequest?.();
-    } else if (e.code === 'Space') {
-      if (this.aerialLocked) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!e.repeat) this.onPlaneJumpRequest?.();
-        return;
-      }
-      this.onPlaneJumpRequest?.();
+    } else if (e.code === 'KeyQ') {
+      e.preventDefault();
+      if (!e.repeat) this.onQuickHealRequest?.();
     } else if (e.code === 'KeyU') {
       this.physics.unstuckPlayer();
       this.verticalVelocity = 0;

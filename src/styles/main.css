@@ -571,8 +571,10 @@ body {
 
 .hud-minimap-wrap {
   position: absolute;
-  bottom: 20px;
-  right: 20px;
+  top: 66px;
+  left: 16px;
+  bottom: auto;
+  right: auto;
   width: 184px;
   height: 184px;
   border-radius: 50%;

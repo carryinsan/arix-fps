@@ -266,34 +266,51 @@ export class PhysicsWorld {
 
     if (horizBlocked || jumpBlocked) {
       this.stuckFrames++;
-      if (this.stuckFrames >= 3) {
-        // Test 8 radial escape directions + slight upward lift to clear overlapping corners/seams
+      if (this.stuckFrames >= 2) {
+        // Pure HORIZONTAL depenetration probes (zero vertical launch -> eliminates mid-way flying!)
         const dirs: Array<[number, number, number]> = [
-          [dx * 0.65, 0.24, dz * 0.65],
-          [0.28, 0.06, -0.28],
-          [0.32, 0.18, 0],
-          [-0.32, 0.18, 0],
-          [0, 0.18, 0.32],
-          [0, 0.18, -0.32],
-          [0.26, 0.22, 0.26],
-          [-0.26, 0.22, -0.26]
+          [dx * 0.85, 0, dz * 0.85],
+          [0.42, 0, 0],
+          [-0.42, 0, 0],
+          [0, 0, 0.42],
+          [0, 0, -0.42],
+          [0.36, 0, 0.36],
+          [-0.36, 0, -0.36],
+          [0.36, 0, -0.36],
+          [-0.36, 0, 0.36]
         ];
         let escaped = false;
         for (const [px, py, pz] of dirs) {
           this.characterController.computeColliderMovement(this.playerCollider, { x: px, y: py, z: pz });
           const probe = this.characterController.computedMovement();
-          if (Math.hypot(probe.x, probe.z) > 0.04 || (reqJump && probe.y > 0.05)) {
-            corrected = probe;
+          if (Math.hypot(probe.x, probe.z) > 0.04) {
+            corrected = { x: probe.x, y: Math.min(probe.y, 0.05), z: probe.z };
             escaped = true;
             this.stuckFrames = 0;
             break;
           }
         }
-        // Hard overlap recovery: if capsule was completely embedded inside a streamed collider, lift cleanly
-        if (!escaped && this.stuckFrames >= 6) {
-          const capsuleBottomOffset = WORLD_CONFIG.playerHalfHeight + WORLD_CONFIG.playerRadius;
-          const freeY = Math.max(cur.y + 0.12, this.sampleHardFloor(cur.x + dx, cur.z + dz) + capsuleBottomOffset + 0.12);
-          corrected = { x: dx * 0.65, y: freeY - cur.y, z: dz * 0.65 };
+        // Hard overlap recovery: push horizontally OUT of any overlapping static box (NEVER skyward!)
+        if (!escaped && this.stuckFrames >= 4) {
+          let pushX = dx * 1.4;
+          let pushZ = dz * 1.4;
+          const allBoxes = this.getAllStaticColliders();
+          const capR = WORLD_CONFIG.playerRadius + 0.15;
+          for (let i = 0; i < allBoxes.length; i++) {
+            const b = allBoxes[i];
+            const ox = (b.hx + capR) - Math.abs(cur.x - b.cx);
+            const oz = (b.hz + capR) - Math.abs(cur.z - b.cz);
+            const oy = (b.hy + WORLD_CONFIG.playerHalfHeight) - Math.abs(cur.y - b.cy);
+            if (ox > 0 && oz > 0 && oy > 0) {
+              if (ox < oz) {
+                pushX = (cur.x >= b.cx ? 1 : -1) * (ox + 0.18);
+              } else {
+                pushZ = (cur.z >= b.cz ? 1 : -1) * (oz + 0.18);
+              }
+              break;
+            }
+          }
+          corrected = { x: pushX, y: 0, z: pushZ };
           this.stuckFrames = 0;
         }
       }

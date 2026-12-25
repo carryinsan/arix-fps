@@ -1,14 +1,12 @@
-# VEYRA V6.1.0 — Automated Validation Report
+# VEYRA V7.0.0 — Validation Report
 
-- **Version**: `6.1.0`
 - **TypeScript (`tsc --noEmit`)**: PASS (0 errors)
-- **Automated Test Suite (`vitest run`)**: PASS — **13/13 test files, 45/45 tests passing**
-- **Production Bundle (`vite build`)**: PASS — 69 modules transformed
-
-## Verified V6.1.0 Fixes
-1. **Zero Mid-Way Flying**: Slope-locked non-jump upward clamp + downhill floor glue + aerial physics lock during drop/skydive.
-2. **Instant `[Space]` Plane Drop & Zero Drop Lag**: Capture-phase `Space` handler with button blur + throttled aerial chunk/district/loot/bot ticks.
-3. **Instant `[F]` Smart Gloo Wall + 1/min Regen (`X/5 G`)**: Capture-phase `F` handler, opaque solid colliders, verified `3/5 -> 4/5` regeneration after 60s.
-4. **Scope-Scaled Sensitivity**: Dynamic sensitivity reduction by zoom (`hipfire > 1x > 2x > 4x > 8x`).
-5. **Upright Posture, Crosshair Convergence & Body-Only Auto-Lock**: Zero torso bending with weapon, muzzle-to-crosshair convergence, responsive body-only lock (`y + 1.25m`, never head `y + 2.08m`).
-6. **Bigger Characters & Heads + 80/99 Main-Area Drops + Fair Advanced AI**: Verified across all 45 unit/integration tests including full 22-building / 17-staircase Rapier traversal.
+- **Vitest Automated Suite (`vitest run`)**: PASS — **13/13 test files, 45/45 tests passing**
+  - Verified 199 bots (`60` Advanced, `129` Normal-Adv, `10` Noob) + 1 player = 200 total combatants.
+  - Verified strict `Headshot > Bodyshot` real damage across all 40 weapons and bot-only damage (zero object damage).
+  - Verified opaque Smart Gloo Wall blocking, `[F]` player deployment wiring, and 1/min regeneration.
+  - Verified Advancing Safe Zone constant storm damage outside the blue ring.
+  - Verified Smart `[Q]` Heal (Inhaler `+35 HP` while moving, Medkit `+90 HP` when stopped).
+  - Verified continuous Rapier 3D traversal across all 22 buildings, 17 staircases, pure horizontal depenetration, and full movement speed with all weapon classes.
+- **Production Bundle (`vite build`)**: PASS — 69 modules transformed cleanly with zero warnings or errors.
+- **Archive Integrity**: Verified `zipfile.testzip() is None`, clean project root, zero `node_modules`/`dist` artifacts, zero empty directories.

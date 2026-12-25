@@ -92,6 +92,7 @@ export class WorldEngine {
   public readonly match: BattleRoyaleMatchSystem;
   public onMatchHUDUpdate?: (hud: MatchHUDState) => void;
   public onBotHitFeedback?: (impact: ProjectileImpactEvent) => void;
+  public onQuickActionToast?: (msg: string) => void;
   private lastCoverStreamPos = new THREE.Vector2(1e9, 1e9);
   private aerialStreamTimer = 0;
   private currentAutoLockBodyPos: THREE.Vector3 | null = null;
@@ -211,6 +212,17 @@ export class WorldEngine {
       this.physics,
       onPointerLockChange
     );
+    this.controller.onGlooWallRequest = () => {
+      const ok = this.deploySmartGlooWall();
+      this.onQuickActionToast?.(ok ? 'Smart Gloo Wall deployed!' : 'Gloo Wall regenerating (1/min)...');
+    };
+    this.controller.onPlaneJumpRequest = () => {
+      this.jumpFromMatchPlane();
+    };
+    this.controller.onQuickHealRequest = () => {
+      const res = this.useSmartQuickHeal();
+      this.onQuickActionToast?.(res.message);
+    };
 
     this.controller.onCameraModeChange = (m) => this.avatar.setCameraMode(m);
     this.controller.onReloadRequest = () => this.reloadEquippedWeapon();
@@ -464,7 +476,7 @@ export class WorldEngine {
         this.lastCoverStreamPos.set(pNow.x, pNow.z);
         this.physics.addDistrictColliders(
           'nearby_rocks_trees',
-          this.vegetation.getNearbyObstacleColliders(pNow.x, pNow.z, 95)
+          this.vegetation.getNearbyObstacleColliders(pNow.x, pNow.z, 95).filter((b) => Math.hypot(b.cx - pNow.x, b.cz - pNow.z) > Math.max(b.hx, b.hz) + 1.35)
         );
       }
     }
@@ -707,6 +719,14 @@ export class WorldEngine {
       this.onMatchHUDUpdate?.(this.match.getHUDState());
     }
     return jumped;
+  }
+
+  public useSmartQuickHeal(): { ok: boolean; item: 'inhaler' | 'medkit'; healed: number; message: string } {
+    const speed = this.controller.getLocomotionState().speedMetersPerSec;
+    const isMoving = speed > 0.45;
+    const res = this.match.useSmartHeal(isMoving);
+    this.onMatchHUDUpdate?.(this.match.getHUDState());
+    return res;
   }
 
   public deploySmartGlooWall(): boolean {

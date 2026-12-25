@@ -61,7 +61,7 @@ export interface WorldConfig {
 
 export const WORLD_CONFIG: WorldConfig = {
   name: 'VEYRA',
-  version: 'v6.1.0 — Complete Unified Trilogy (Island + Arsenal + Characters)',
+  version: 'v7.0.0 — Complete Unified Trilogy (Island + Arsenal + Characters)',
   sizeMeters: 5000,
   halfSizeMeters: 2500,
   chunksPerAxis: 16,

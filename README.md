@@ -1,17 +1,30 @@
-# VEYRA V6.1.0 — 100-Player Offline Battle Royale (Gameplay Polish & Combat Precision Update)
+# VEYRA V7.0.0 — 200-Player Advancing Safe Zone Battle Royale Edition
 
-Refined offline 100-player Battle Royale unifying the **5 × 5 km VEYRA Island** (20 POIs, 22 opaque enterable buildings), **8 sculpted 4M/4F characters**, **40 Arsenal weapons**, **99 offline AI bots**, **3D Drop Plane**, and **Smart Gloo Walls**.
+A standalone 5 × 5 km 3D Battle Royale web experience powered by Three.js, Rapier 3D physics, 40 realistic military-inspired weapons, 8 playable sculpted characters, 200 total combatants (199 offline AI bots + 1 player), an advancing multi-phase Safe Zone storm, and real-time enemy radar.
 
-## V6.1.0 Playtest Fixes & Upgrades
-- **Zero Mid-Way Flying**: Grounded slope clamp strictly limits non-jump upward motion to actual terrain/road slope, adds smooth downhill glue, and locks ground physics while in the Drop Plane or skydiving.
-- **Instant Drop Plane Jump & Zero Drop Lag**: Blurs focused UI buttons on match start + capture-phase `Space` listener so tapping `Space` drops on the very first press; throttles chunk/district/loot/bot streaming while airborne so the plane drop runs smoothly.
-- **Instant Smart Gloo Wall (`[F]`) + 1/min Auto-Regeneration + Minimal HUD**: Capture-phase `[F]` deploys an opaque Gloo Wall immediately in front of you; bulky `FIRE / Reload / TPP / Unstuck` buttons are hidden in favor of a clean **`X/5 G`** badge that regenerates `+1` Gloo Wall every 60 seconds when below 5.
-- **Scope-Scaled Sensitivity**: Mouse look sensitivity drops automatically as scope zoom increases (least sensitive on **8x Sniper**, followed by **4x DMR**, **2x AR**, **1x SMG**).
-- **Easy, Accurate Aiming & Working Auto-Lock (Body Only)**: Upright torso posture (no awkward forward gun bend), exact crosshair trajectory convergence (eliminates third-person parallax misses), and wider responsive **Settings → Auto-Lock (Enemy Body Only)** locking cleanly onto torso center (never head).
-- **Bigger Characters, Bigger Bot Heads, Main-Area Hot Drops & Fair Advanced AI**: Scaled characters (`1.26–1.28×`) with slightly larger bot heads, 80 of 99 bots concentrated around the 22 main areas, and balanced tactical bots that strafe and deploy Gloo Walls without being unplayable.
+## What's New in V7.0.0
+- **Unobstructed Minimap & Clean HUD**: Circular minimap moved to the top-left corner with zero overlapping UI elements; bottom-right inventory bar hidden during gameplay (`[I]` opens Inventory & Roster).
+- **200-Player Offline Battle Royale**: 199 bots (`60` Advanced, `129` Normal-to-Advanced, `10` Noob) fighting both you and each other, with `160/199` concentrated around the 22 main areas.
+- **Advancing Safe Zone + Constant Storm Damage**: Visible 3D blue storm wall and shrinking ring across 5 phases (`2250m → 25m`), dealing constant damage (`2 → 4 → 7 → 12 → 18 HP/s`) to both the player and bots outside the zone.
+- **Enemy Radar Dots & Full Bot Awareness**: Uncongested red radar dots for all alive enemies on both the Minimap and 2D Overview, plus mutual radar awareness for bots so they actively hunt and fight.
+- **Fixed `[F]` Smart Gloo Wall & ANY-KEY Plane Drop**: Wired `onGlooWallRequest`, `onPlaneJumpRequest`, and `onQuickHealRequest` cleanly in `WorldEngine.ts`; pressing any key in the drop plane jumps immediately.
+- **Smart `[Q]` Quick Heal**: Tapping `Q` uses an **Inhaler** (`+35 HP`) while moving (`speed > 0.45 m/s`) or a **Medkit** (`+90 HP`) when stopped.
+- **Zero Mid-Air Flying / Getting Stuck & Full Weapon Speed**: Pure horizontal depenetration (no vertical launch probes), tighter Rapier autostep (`0.36m`), player-safe rock/tree collider streaming, and full movement speed even with snipers or heavy guns.
+
+## Controls
+- **WASD / Shift / Space**: Move, Sprint, Jump (press **ANY KEY** in the Drop Plane to jump immediately)
+- **LMB / RMB**: Continuous Auto-Fire / ADS Scope (`8x` Sniper, `4x` DMR, `2x` AR/LMG, `1x` SMG)
+- **F**: Deploy Smart Gloo Wall directly in front of you (`5/5`, regenerates 1/min)
+- **Q**: Smart Quick Heal (Inhaler while moving, Medkit when stopped)
+- **E / R / I / V / M / Tab**: Pick up loot / Reload / Inventory & Roster / TPP-FPP / 2D Map / Leaderboard
 
 ## Quick Start
 ```bash
 npm install
 npm run dev
+```
+Run verification suite:
+```bash
+npm test
+npm run build
 ```

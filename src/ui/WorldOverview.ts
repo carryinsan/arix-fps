@@ -135,6 +135,8 @@ export class WorldOverview {
   private hoveredPoiId: string | null = null;
   private activeRegionFilter: RegionId | 'all' = 'all';
   private playerPos: { x: number; z: number } = { x: 0, z: 0 };
+  private radarEnemies: readonly { x: number; z: number; alive: boolean }[] = [];
+  private radarSafeZone: { centerX: number; centerZ: number; radius: number; active: boolean } | null = null;
   private visible = true;
 
   constructor(
@@ -188,6 +190,14 @@ export class WorldOverview {
   public setPlayerPosition(x: number, z: number): void {
     this.playerPos = { x, z };
     if (this.visible) this.render();
+  }
+
+  public setMatchRadar(
+    enemies: readonly { x: number; z: number; alive: boolean }[],
+    safeZone: { centerX: number; centerZ: number; radius: number; active: boolean } | null
+  ): void {
+    this.radarEnemies = enemies;
+    this.radarSafeZone = safeZone;
   }
 
   public resetView(): void {
@@ -335,6 +345,31 @@ export class WorldOverview {
       const reg = REGIONS[rl.id];
       ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
       ctx.fillText(reg.name.toUpperCase(), s.sx, s.sy);
+    }
+
+    // Draw Advancing Safe Zone circle on 2D Overview
+    if (this.radarSafeZone && this.radarSafeZone.active && this.radarSafeZone.radius > 0) {
+      const zc = this.worldToScreen(this.radarSafeZone.centerX, this.radarSafeZone.centerZ);
+      const zRadPx = (this.radarSafeZone.radius / WORLD_CONFIG.sizeMeters) * mapSize;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(zc.sx, zc.sy, zRadPx, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Draw tiny, uncongested red radar dots for all alive enemies
+    if (this.radarEnemies.length > 0) {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.88)';
+      const dotR = Math.max(1.8, Math.min(2.8, 2.0 * Math.sqrt(this.zoom)));
+      for (let i = 0; i < this.radarEnemies.length; i++) {
+        const e = this.radarEnemies[i];
+        if (!e.alive) continue;
+        const es = this.worldToScreen(e.x, e.z);
+        ctx.beginPath();
+        ctx.arc(es.sx, es.sy, dotR, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Draw Player Position Marker

@@ -71,7 +71,14 @@ export interface MatchHUDState {
   planeProgress: number;
   altitudeMeters: number;
   parachuteOpen: boolean;
+  safeZoneCenterX: number;
+  safeZoneCenterZ: number;
   safeZoneRadius: number;
+  safeZonePhase: number;
+  playerOutsideZone: boolean;
+  zoneDamagePerSec: number;
+  inhalersLeft: number;
+  medkitsLeft: number;
   killFeed: KillFeedEvent[];
 }
 
@@ -79,9 +86,9 @@ export const MATCH_MAX_HP = 200;
 export const MAX_GLOO_WALLS = 5;
 export const GLOO_REGEN_INTERVAL_SEC = 60;
 export const BOT_TIER_COUNTS = {
-  advanced: 30,
-  normal_advanced: 64,
-  noob: 5
+  advanced: 60,
+  normal_advanced: 129,
+  noob: 10
 } as const;
 
 const BOT_CALLSIGNS = [
@@ -133,10 +140,17 @@ export class BattleRoyaleMatchSystem {
   private skydiveVelY = -28;
   private parachuteOpen = false;
   private safeZoneCenter = new THREE.Vector2(0, 0);
-  private safeZoneRadius = 2200;
+  private safeZoneRadius = 2250;
+  private safeZonePhase = 1;
+  private playerZoneDmgAcc = 0;
+  private inhalersLeft = 5;
+  private medkitsLeft = 3;
+  private readonly safeZoneWallMesh: THREE.Mesh;
 
   private readonly killFeed: KillFeedEvent[] = [];
   private botTickCursor = 0;
+  private lastPlayerX = 0;
+  private lastPlayerZ = 0;
 
   // Shared geometries & opaque materials for ultra-low draw calls on weak phones
   private readonly headGeo = new THREE.SphereGeometry(0.28, 10, 10);
@@ -154,6 +168,17 @@ export class BattleRoyaleMatchSystem {
     this.buildDropPlane();
     this.planeGroup.visible = false;
     this.group.add(this.planeGroup);
+    const zoneGeo = new THREE.CylinderGeometry(1, 1, 460, 56, 1, true);
+    const zoneMat = new THREE.MeshBasicMaterial({
+      color: 0x0ea5e9,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    this.safeZoneWallMesh = new THREE.Mesh(zoneGeo, zoneMat);
+    this.safeZoneWallMesh.visible = false;
+    this.group.add(this.safeZoneWallMesh);
   }
 
   private buildDropPlane(): void {
@@ -204,6 +229,42 @@ export class BattleRoyaleMatchSystem {
     this.playerHp = Math.min(MATCH_MAX_HP, this.playerHp + Math.max(0, amount));
   }
 
+  /** Smart [Q] Heal: uses Inhaler (+35 HP) while running/walking, or Medkit (+90 HP) when stopped! */
+  public useSmartHeal(isMoving: boolean): { ok: boolean; item: 'inhaler' | 'medkit'; healed: number; message: string } {
+    if (this.phase === 'eliminated') {
+      return { ok: false, item: isMoving ? 'inhaler' : 'medkit', healed: 0, message: 'Eliminated.' };
+    }
+    if (this.playerHp >= MATCH_MAX_HP) {
+      return { ok: false, item: isMoving ? 'inhaler' : 'medkit', healed: 0, message: 'HP is already full (200/200).' };
+    }
+    if (isMoving) {
+      if (this.inhalersLeft <= 0) {
+        return { ok: false, item: 'inhaler', healed: 0, message: 'No Inhalers left — stop moving & tap [Q] for Medkit!' };
+      }
+      this.inhalersLeft--;
+      const before = this.playerHp;
+      this.playerHp = Math.min(MATCH_MAX_HP, this.playerHp + 35);
+      const healed = this.playerHp - before;
+      return { ok: true, item: 'inhaler', healed, message: `Used Inhaler while moving (+${healed} HP • ${this.inhalersLeft} left)` };
+    } else {
+      if (this.medkitsLeft <= 0) {
+        if (this.inhalersLeft > 0) {
+          this.inhalersLeft--;
+          const before = this.playerHp;
+          this.playerHp = Math.min(MATCH_MAX_HP, this.playerHp + 35);
+          const healed = this.playerHp - before;
+          return { ok: true, item: 'inhaler', healed, message: `No Medkits left — used Inhaler (+${healed} HP)` };
+        }
+        return { ok: false, item: 'medkit', healed: 0, message: 'No Medkits or Inhalers remaining!' };
+      }
+      this.medkitsLeft--;
+      const before = this.playerHp;
+      this.playerHp = Math.min(MATCH_MAX_HP, this.playerHp + 90);
+      const healed = this.playerHp - before;
+      return { ok: true, item: 'medkit', healed, message: `Used Medkit (+${healed} HP • ${this.medkitsLeft} left)` };
+    }
+  }
+
   public addPlayerGlooWalls(count: number): void {
     this.playerGlooWalls = Math.min(MAX_GLOO_WALLS, this.playerGlooWalls + count);
   }
@@ -233,8 +294,15 @@ export class BattleRoyaleMatchSystem {
     this.elapsedMatchSec = 0;
     this.killFeed.length = 0;
     this.parachuteOpen = false;
-    this.safeZoneCenter.set(0, 0);
+    this.safeZoneCenter.set((Math.random() - 0.5) * 900, (Math.random() - 0.5) * 900);
     this.safeZoneRadius = 2250;
+    this.safeZonePhase = 1;
+    this.playerZoneDmgAcc = 0;
+    this.inhalersLeft = 5;
+    this.medkitsLeft = 3;
+    this.safeZoneWallMesh.visible = true;
+    this.safeZoneWallMesh.position.set(this.safeZoneCenter.x, 180, this.safeZoneCenter.y);
+    this.safeZoneWallMesh.scale.set(this.safeZoneRadius, 1, this.safeZoneRadius);
 
     const rng = makeSeededRng(seed);
     // Randomized flight path across the 5x5 km island
@@ -261,7 +329,7 @@ export class BattleRoyaleMatchSystem {
       let anchorX: number;
       let anchorZ: number;
       let spreadR: number;
-      if (i < 80 && ENTERABLE_BUILDINGS.length > 0) {
+      if (i < 160 && ENTERABLE_BUILDINGS.length > 0) {
         const bld = ENTERABLE_BUILDINGS[i % ENTERABLE_BUILDINGS.length];
         const poi = POI_DATA.find((p) => p.id === bld.poiId) ?? POI_DATA[i % POI_DATA.length];
         anchorX = poi.x + bld.localX;
@@ -498,9 +566,40 @@ export class BattleRoyaleMatchSystem {
       this.glooRegenTimerSec = 0;
     }
 
+    this.lastPlayerX = playerPos.x;
+    this.lastPlayerZ = playerPos.z;
     if (this.phase === 'free_roam') return {};
     this.elapsedMatchSec += dt;
-    this.safeZoneRadius = Math.max(120, 2250 - this.elapsedMatchSec * 3.8);
+    // Advancing 5-phase Safe Zone (shrinks steadily from 2250m down to 25m!)
+    const shrinkRate = this.safeZoneRadius > 1200 ? 11.5 : this.safeZoneRadius > 550 ? 8.5 : this.safeZoneRadius > 180 ? 5.2 : 2.6;
+    this.safeZoneRadius = Math.max(25, this.safeZoneRadius - shrinkRate * dt);
+    this.safeZonePhase =
+      this.safeZoneRadius > 1400 ? 1 :
+      this.safeZoneRadius > 750 ? 2 :
+      this.safeZoneRadius > 320 ? 3 :
+      this.safeZoneRadius > 110 ? 4 : 5;
+    this.safeZoneWallMesh.position.set(this.safeZoneCenter.x, 180, this.safeZoneCenter.y);
+    this.safeZoneWallMesh.scale.set(this.safeZoneRadius, 1, this.safeZoneRadius);
+
+    // Constant Safe Zone damage to Player if outside the advancing zone during active match
+    const zoneDps = this.safeZonePhase === 1 ? 2 : this.safeZonePhase === 2 ? 4 : this.safeZonePhase === 3 ? 7 : this.safeZonePhase === 4 ? 12 : 18;
+    if (this.phase === 'active' && this.playerHp > 0) {
+      const distFromZone = Math.hypot(playerPos.x - this.safeZoneCenter.x, playerPos.z - this.safeZoneCenter.y);
+      if (distFromZone > this.safeZoneRadius) {
+        this.playerZoneDmgAcc += zoneDps * dt;
+        if (this.playerZoneDmgAcc >= 1) {
+          const tickDmg = Math.floor(this.playerZoneDmgAcc);
+          this.playerZoneDmgAcc -= tickDmg;
+          this.playerHp = Math.max(0, this.playerHp - tickDmg);
+          if (this.playerHp <= 0) {
+            this.phase = 'eliminated';
+            this.pushKillFeed('YOU were eliminated by the Safe Zone Storm', false);
+          }
+        }
+      } else {
+        this.playerZoneDmgAcc = 0;
+      }
+    }
 
     // 1. Drop Plane flight
     if (this.phase === 'plane_drop') {
@@ -543,7 +642,7 @@ export class BattleRoyaleMatchSystem {
 
     // 3. Offline 99-Bot AI simulation (batched for weak-phone performance, bots fight each other & player!)
     if (this.phase === 'active' || this.phase === 'plane_drop' || this.phase === 'skydiving') {
-      const batchSize = this.phase === 'active' ? 18 : 5;
+      const batchSize = this.phase === 'active' ? 32 : 6;
       const effDt = dt * (this.bots.length / batchSize);
       for (let step = 0; step < batchSize; step++) {
         const idx = this.botTickCursor % this.bots.length;
@@ -663,19 +762,60 @@ export class BattleRoyaleMatchSystem {
         }
       }
     } else {
-      // Roam smoothly toward target waypoint / safe zone center
+      // Bots have full radar awareness: if outside Safe Zone sprint inward, else hunt nearest combatant (player or bot)!
+      const distToZoneCenter = Math.hypot(bot.x - this.safeZoneCenter.x, bot.z - this.safeZoneCenter.y);
+      if (distToZoneCenter > this.safeZoneRadius * 0.90) {
+        bot.targetPos.x = this.safeZoneCenter.x;
+        bot.targetPos.z = this.safeZoneCenter.y;
+      } else if (Math.hypot(bot.targetPos.x - bot.x, bot.targetPos.z - bot.z) < 18) {
+        // Pick nearest radar contact (player or another alive bot) to hunt!
+        let huntX = this.safeZoneCenter.x;
+        let huntZ = this.safeZoneCenter.y;
+        let bestD = Infinity;
+        if (this.phase === 'active' && this.playerHp > 0) {
+          const dp = Math.hypot(playerPos.x - bot.x, playerPos.z - bot.z);
+          if (dp < bestD) {
+            bestD = dp;
+            huntX = playerPos.x;
+            huntZ = playerPos.z;
+          }
+        }
+        // Sample 16 other alive bots for fast O(1) radar hunting across 199 bots
+        for (let k = 0; k < 16; k++) {
+          const other = this.bots[(k * 13 + Math.floor(this.elapsedMatchSec * 7)) % this.bots.length];
+          if (!other || !other.alive || other.id === bot.id) continue;
+          const d = Math.hypot(other.x - bot.x, other.z - bot.z);
+          if (d < bestD) {
+            bestD = d;
+            huntX = other.x;
+            huntZ = other.z;
+          }
+        }
+        bot.targetPos.x = huntX;
+        bot.targetPos.z = huntZ;
+      }
+
       const dx = bot.targetPos.x - bot.x;
       const dz = bot.targetPos.z - bot.z;
       const dist = Math.hypot(dx, dz);
-      if (dist < 14) {
-        const angle = Math.random() * Math.PI * 2;
-        const r = Math.random() * Math.min(this.safeZoneRadius * 0.72, 1400);
-        bot.targetPos.x = this.safeZoneCenter.x + Math.cos(angle) * r;
-        bot.targetPos.z = this.safeZoneCenter.y + Math.sin(angle) * r;
-      } else {
+      if (dist > 1.5) {
         bot.yaw = Math.atan2(-dx, -dz);
         bot.x += (dx / dist) * bot.speed * dt;
         bot.z += (dz / dist) * bot.speed * dt;
+      }
+    }
+
+    // Constant Safe Zone storm damage to bots outside the advancing zone!
+    const botZoneDist = Math.hypot(bot.x - this.safeZoneCenter.x, bot.z - this.safeZoneCenter.y);
+    if (botZoneDist > this.safeZoneRadius) {
+      const zoneDps = this.safeZonePhase === 1 ? 2 : this.safeZonePhase === 2 ? 4 : this.safeZonePhase === 3 ? 7 : this.safeZonePhase === 4 ? 12 : 18;
+      bot.hp = Math.max(0, bot.hp - zoneDps * dt);
+      if (bot.hp <= 0) {
+        bot.alive = false;
+        bot.mesh.visible = false;
+        this.pushKillFeed(`${bot.name} was eliminated by Safe Zone`, false);
+        this.checkVictory();
+        return;
       }
     }
 
@@ -723,7 +863,16 @@ export class BattleRoyaleMatchSystem {
       planeProgress: this.planeProgress,
       altitudeMeters: Math.max(0, Math.round(this.skydivePos.y)),
       parachuteOpen: this.parachuteOpen,
+      safeZoneCenterX: Math.round(this.safeZoneCenter.x),
+      safeZoneCenterZ: Math.round(this.safeZoneCenter.y),
       safeZoneRadius: Math.round(this.safeZoneRadius),
+      safeZonePhase: this.safeZonePhase,
+      playerOutsideZone:
+        this.phase === 'active' &&
+        Math.hypot(this.lastPlayerX - this.safeZoneCenter.x, this.lastPlayerZ - this.safeZoneCenter.y) > this.safeZoneRadius,
+      zoneDamagePerSec: this.safeZonePhase === 1 ? 2 : this.safeZonePhase === 2 ? 4 : this.safeZonePhase === 3 ? 7 : this.safeZonePhase === 4 ? 12 : 18,
+      inhalersLeft: this.inhalersLeft,
+      medkitsLeft: this.medkitsLeft,
       killFeed: [...this.killFeed]
     };
   }
@@ -787,5 +936,7 @@ export class BattleRoyaleMatchSystem {
     this.normMat.dispose();
     this.noobMat.dispose();
     this.gunMat.dispose();
+    this.safeZoneWallMesh.geometry.dispose();
+    (this.safeZoneWallMesh.material as THREE.Material).dispose();
   }
 }

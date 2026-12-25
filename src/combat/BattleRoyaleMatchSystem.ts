@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { POI_DATA } from '../world/locations/poi.data';
+import { ENTERABLE_BUILDINGS } from '../world/architecture/BuildingRegistry';
 import { WEAPON_CATALOG, getWeaponById } from '../arsenal/weapons/catalog';
 import { computeRealWeaponDamage } from '../arsenal/weapons/BallisticPhysicsEngine';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
@@ -65,6 +66,8 @@ export interface MatchHUDState {
   playerHp: number;
   playerMaxHp: number;
   playerGlooWalls: number;
+  playerGlooMax: number;
+  glooRegenRemainingSec: number;
   planeProgress: number;
   altitudeMeters: number;
   parachuteOpen: boolean;
@@ -73,6 +76,8 @@ export interface MatchHUDState {
 }
 
 export const MATCH_MAX_HP = 200;
+export const MAX_GLOO_WALLS = 5;
+export const GLOO_REGEN_INTERVAL_SEC = 60;
 export const BOT_TIER_COUNTS = {
   advanced: 30,
   normal_advanced: 64,
@@ -116,7 +121,8 @@ export class BattleRoyaleMatchSystem {
   private playerKills = 0;
   private playerHeadshots = 0;
   private playerDamage = 0;
-  private playerGlooWalls = 5;
+  private playerGlooWalls = MAX_GLOO_WALLS;
+  private glooRegenTimerSec = 0;
   private elapsedMatchSec = 0;
 
   // Drop Plane & Skydiving state
@@ -133,9 +139,9 @@ export class BattleRoyaleMatchSystem {
   private botTickCursor = 0;
 
   // Shared geometries & opaque materials for ultra-low draw calls on weak phones
-  private readonly headGeo = new THREE.SphereGeometry(0.19, 8, 8);
-  private readonly torsoGeo = new THREE.BoxGeometry(0.56, 0.92, 0.34);
-  private readonly legsGeo = new THREE.BoxGeometry(0.46, 0.72, 0.28);
+  private readonly headGeo = new THREE.SphereGeometry(0.28, 10, 10);
+  private readonly torsoGeo = new THREE.BoxGeometry(0.74, 1.12, 0.44);
+  private readonly legsGeo = new THREE.BoxGeometry(0.58, 0.88, 0.36);
   private readonly gunGeo = new THREE.BoxGeometry(0.10, 0.12, 0.68);
   private readonly headMat = new THREE.MeshStandardMaterial({ color: 0xe0b494, roughness: 0.65, transparent: false, opacity: 1.0 });
   private readonly advMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.55, transparent: false, opacity: 1.0 });
@@ -199,7 +205,7 @@ export class BattleRoyaleMatchSystem {
   }
 
   public addPlayerGlooWalls(count: number): void {
-    this.playerGlooWalls = Math.min(12, this.playerGlooWalls + count);
+    this.playerGlooWalls = Math.min(MAX_GLOO_WALLS, this.playerGlooWalls + count);
   }
 
   public consumePlayerGlooWall(): boolean {
@@ -222,7 +228,8 @@ export class BattleRoyaleMatchSystem {
     this.playerKills = 0;
     this.playerHeadshots = 0;
     this.playerDamage = 0;
-    this.playerGlooWalls = 5;
+    this.playerGlooWalls = MAX_GLOO_WALLS;
+    this.glooRegenTimerSec = 0;
     this.elapsedMatchSec = 0;
     this.killFeed.length = 0;
     this.parachuteOpen = false;
@@ -250,12 +257,25 @@ export class BattleRoyaleMatchSystem {
 
     for (let i = 0; i < tiers.length; i++) {
       const tier = tiers[i];
-      const poi = POI_DATA[i % POI_DATA.length];
-      // Spread bots across POI grounds & wider surrounding terrain
-      const spreadR = 25 + rng() * 260;
+      // Most of the 100 players (80/99 bots) drop directly around the 22 main areas!
+      let anchorX: number;
+      let anchorZ: number;
+      let spreadR: number;
+      if (i < 80 && ENTERABLE_BUILDINGS.length > 0) {
+        const bld = ENTERABLE_BUILDINGS[i % ENTERABLE_BUILDINGS.length];
+        const poi = POI_DATA.find((p) => p.id === bld.poiId) ?? POI_DATA[i % POI_DATA.length];
+        anchorX = poi.x + bld.localX;
+        anchorZ = poi.z + bld.localZ;
+        spreadR = 16 + rng() * 68;
+      } else {
+        const poi = POI_DATA[i % POI_DATA.length];
+        anchorX = poi.x;
+        anchorZ = poi.z;
+        spreadR = 90 + rng() * 260;
+      }
       const spreadA = rng() * Math.PI * 2;
-      const bx = Math.max(-2200, Math.min(2200, poi.x + Math.cos(spreadA) * spreadR));
-      const bz = Math.max(-2200, Math.min(2200, poi.z + Math.sin(spreadA) * spreadR));
+      const bx = Math.max(-2200, Math.min(2200, anchorX + Math.cos(spreadA) * spreadR));
+      const bz = Math.max(-2200, Math.min(2200, anchorZ + Math.sin(spreadA) * spreadR));
       const by = physics.sampleHardFloor(bx, bz);
 
       const weapon = combatWeapons[Math.floor(rng() * combatWeapons.length)] ?? combatWeapons[0];
@@ -265,19 +285,19 @@ export class BattleRoyaleMatchSystem {
       const mesh = new THREE.Group();
       const bodyMat = tier === 'advanced' ? this.advMat : tier === 'normal_advanced' ? this.normMat : this.noobMat;
       const legs = new THREE.Mesh(this.legsGeo, bodyMat);
-      legs.position.set(0, 0.36, 0);
+      legs.position.set(0, 0.44, 0);
       mesh.add(legs);
 
       const bodyMesh = new THREE.Mesh(this.torsoGeo, bodyMat);
-      bodyMesh.position.set(0, 1.08, 0);
+      bodyMesh.position.set(0, 1.32, 0);
       mesh.add(bodyMesh);
 
       const headMesh = new THREE.Mesh(this.headGeo, this.headMat);
-      headMesh.position.set(0, 1.66, 0);
+      headMesh.position.set(0, 2.08, 0);
       mesh.add(headMesh);
 
       const gun = new THREE.Mesh(this.gunGeo, this.gunMat);
-      gun.position.set(0.24, 1.08, 0.32);
+      gun.position.set(0.32, 1.30, 0.40);
       mesh.add(gun);
 
       mesh.position.set(bx, by, bz);
@@ -387,8 +407,8 @@ export class BattleRoyaleMatchSystem {
     eyePos: THREE.Vector3,
     aimDir: THREE.Vector3,
     physics: PhysicsWorld,
-    maxDist = 115,
-    maxAngleRad = 0.24
+    maxDist = 145,
+    maxAngleRad = 0.42
   ): { bot: BotCombatant; bodyWorldPos: THREE.Vector3 } | null {
     let best: { bot: BotCombatant; bodyWorldPos: THREE.Vector3; score: number } | null = null;
     const toTarget = new THREE.Vector3();
@@ -396,8 +416,8 @@ export class BattleRoyaleMatchSystem {
     for (let i = 0; i < this.bots.length; i++) {
       const b = this.bots[i];
       if (!b.alive) continue;
-      // Strictly target torso/chest center (y + 1.05m), NEVER head (y + 1.66m)
-      const bodyPos = new THREE.Vector3(b.x, b.y + 1.05, b.z);
+      // Strictly target torso/chest center (y + 1.25m), NEVER head (y + 2.08m)
+      const bodyPos = new THREE.Vector3(b.x, b.y + 1.25, b.z);
       toTarget.subVectors(bodyPos, eyePos);
       const dist = toTarget.length();
       if (dist < 1.5 || dist > maxDist) continue;
@@ -467,6 +487,17 @@ export class BattleRoyaleMatchSystem {
     physics: PhysicsWorld,
     glooWalls: GlooWallSystem
   ): { landedPos?: THREE.Vector3 } {
+    // Smart Gloo Wall auto-regeneration: +1 every 60s when below max (5)
+    if (this.playerGlooWalls < MAX_GLOO_WALLS) {
+      this.glooRegenTimerSec += dt;
+      if (this.glooRegenTimerSec >= GLOO_REGEN_INTERVAL_SEC) {
+        this.glooRegenTimerSec -= GLOO_REGEN_INTERVAL_SEC;
+        this.playerGlooWalls = Math.min(MAX_GLOO_WALLS, this.playerGlooWalls + 1);
+      }
+    } else {
+      this.glooRegenTimerSec = 0;
+    }
+
     if (this.phase === 'free_roam') return {};
     this.elapsedMatchSec += dt;
     this.safeZoneRadius = Math.max(120, 2250 - this.elapsedMatchSec * 3.8);
@@ -512,7 +543,7 @@ export class BattleRoyaleMatchSystem {
 
     // 3. Offline 99-Bot AI simulation (batched for weak-phone performance, bots fight each other & player!)
     if (this.phase === 'active' || this.phase === 'plane_drop' || this.phase === 'skydiving') {
-      const batchSize = 25;
+      const batchSize = this.phase === 'active' ? 18 : 5;
       const effDt = dt * (this.bots.length / batchSize);
       for (let step = 0; step < batchSize; step++) {
         const idx = this.botTickCursor % this.bots.length;
@@ -581,22 +612,23 @@ export class BattleRoyaleMatchSystem {
           const to = new THREE.Vector3(nearestTarget.x, nearestTarget.y + 1.15, nearestTarget.z);
           const blocked = this.isSegmentOccluded(from, to, physics);
 
-          const cadence = bot.tier === 'advanced' ? 0.34 : bot.tier === 'normal_advanced' ? 0.58 : 1.15;
+          const cadence = bot.tier === 'advanced' ? 0.58 : bot.tier === 'normal_advanced' ? 0.85 : 1.40;
           bot.fireCooldownSec = cadence + Math.random() * 0.28;
 
           if (!blocked) {
             const hitChance =
-              (bot.tier === 'advanced' ? 0.58 : bot.tier === 'normal_advanced' ? 0.36 : 0.14) *
+              (bot.tier === 'advanced' ? 0.32 : bot.tier === 'normal_advanced' ? 0.21 : 0.09) *
               Math.max(0.25, 1 - nearestTarget.dist / 130);
 
             if (Math.random() < hitChance) {
-              const hsChance = bot.tier === 'advanced' ? 0.26 : bot.tier === 'normal_advanced' ? 0.12 : 0.03;
+              const hsChance = bot.tier === 'advanced' ? 0.14 : bot.tier === 'normal_advanced' ? 0.07 : 0.02;
               const zone: 'head' | 'body' = Math.random() < hsChance ? 'head' : 'body';
               const dmg = computeRealWeaponDamage(wpn, zone, nearestTarget.dist);
 
               if (nearestTarget.kind === 'player') {
-                this.playerHp = Math.max(0, this.playerHp - dmg);
-                bot.damageDealt += dmg;
+                const fairDmg = Math.max(6, Math.round(dmg * 0.65));
+                this.playerHp = Math.max(0, this.playerHp - fairDmg);
+                bot.damageDealt += fairDmg;
                 if (this.playerHp <= 0) {
                   bot.kills++;
                   if (zone === 'head') bot.headshots++;
@@ -686,6 +718,8 @@ export class BattleRoyaleMatchSystem {
       playerHp: this.playerHp,
       playerMaxHp: MATCH_MAX_HP,
       playerGlooWalls: this.playerGlooWalls,
+      playerGlooMax: MAX_GLOO_WALLS,
+      glooRegenRemainingSec: this.playerGlooWalls < MAX_GLOO_WALLS ? Math.ceil(GLOO_REGEN_INTERVAL_SEC - this.glooRegenTimerSec) : 0,
       planeProgress: this.planeProgress,
       altitudeMeters: Math.max(0, Math.round(this.skydivePos.y)),
       parachuteOpen: this.parachuteOpen,

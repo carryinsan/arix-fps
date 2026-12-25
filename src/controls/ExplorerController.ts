@@ -32,6 +32,8 @@ export class ExplorerController {
   private aimHeld = false;
   private baseFov = 74;
   private autoLockBody = false;
+  private currentScopeZoom = 1;
+  private aerialLocked = false;
 
   private readonly keys = new Set<string>();
   private readonly onPointerLockChangeCb?: (locked: boolean) => void;
@@ -52,7 +54,7 @@ export class ExplorerController {
     this.physics = physics;
     this.onPointerLockChangeCb = onPointerLockChange;
 
-    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keydown', this.handleKeyDown, true);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
     window.addEventListener('mousedown', this.handleMouseDown);
@@ -118,7 +120,24 @@ export class ExplorerController {
   }
 
   /** Smoothly zooms camera FOV according to active weapon default scope (8x/4x/2x/1x) when Right-Click ADS is held. */
+  public setAerialLocked(locked: boolean): void {
+    this.aerialLocked = locked;
+    if (locked) {
+      this.verticalVelocity = 0;
+      this.grounded = false;
+    }
+  }
+
+  public getEffectiveSensitivity(): number {
+    if (!this.aimHeld) return this.sensitivity;
+    const z = Math.max(1, this.currentScopeZoom);
+    // Decrease sensitivity progressively with higher scope zoom (least for 8x Sniper!)
+    const mult = z <= 1 ? 0.80 : Math.max(0.14, 1 / Math.pow(z, 0.88));
+    return this.sensitivity * mult;
+  }
+
   public updateScopeZoom(dt: number, scopeZoom: number): void {
+    this.currentScopeZoom = Math.max(1, scopeZoom);
     const targetFov = this.aimHeld
       ? Math.max(9, scopeZoom <= 1 ? this.baseFov * 0.82 : this.baseFov / scopeZoom)
       : this.baseFov;
@@ -142,7 +161,7 @@ export class ExplorerController {
     while (dYaw > Math.PI) dYaw -= Math.PI * 2;
     while (dYaw < -Math.PI) dYaw += Math.PI * 2;
 
-    const blend = Math.min(1, dt * 11);
+    const blend = Math.min(1, dt * 18);
     this.yaw += dYaw * blend;
     this.pitch = THREE.MathUtils.lerp(this.pitch, Math.max(-Math.PI * 0.44, Math.min(Math.PI * 0.44, targetPitch)), blend);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
@@ -190,7 +209,8 @@ export class ExplorerController {
     this.pitch = -0.06;
     this.verticalVelocity = 0;
     this.horizontalSpeed = 0;
-    this.jumpCooldown = 0;
+    this.jumpCooldown = 0.25;
+    this.grounded = true;
     this.syncCamera();
   }
 
@@ -227,7 +247,7 @@ export class ExplorerController {
 
   /** Fixed-step physics & movement update (called at 60 Hz from WorldEngine). */
   public fixedUpdate(dt: number): void {
-    if (!this.active || !this.physics.isReady()) return;
+    if (!this.active || this.aerialLocked || !this.physics.isReady()) return;
 
     if (this.jumpCooldown > 0) {
       this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
@@ -336,8 +356,15 @@ export class ExplorerController {
     } else if (e.code === 'KeyR') {
       this.onReloadRequest?.();
     } else if (e.code === 'KeyF') {
-      this.onGlooWallRequest?.();
+      e.preventDefault();
+      if (!e.repeat) this.onGlooWallRequest?.();
     } else if (e.code === 'Space') {
+      if (this.aerialLocked) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) this.onPlaneJumpRequest?.();
+        return;
+      }
       this.onPlaneJumpRequest?.();
     } else if (e.code === 'KeyU') {
       this.physics.unstuckPlayer();
@@ -382,8 +409,9 @@ export class ExplorerController {
 
   private readonly handleMouseMove = (e: MouseEvent): void => {
     if (!this.active || !this.pointerLocked) return;
-    this.yaw -= e.movementX * this.sensitivity;
-    this.pitch -= e.movementY * this.sensitivity;
+    const effSens = this.getEffectiveSensitivity();
+    this.yaw -= e.movementX * effSens;
+    this.pitch -= e.movementY * effSens;
     const limit = Math.PI * 0.44;
     this.pitch = Math.max(-limit, Math.min(limit, this.pitch));
   };
@@ -399,7 +427,7 @@ export class ExplorerController {
   };
 
   public dispose(): void {
-    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keydown', this.handleKeyDown, true);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
     window.removeEventListener('mousedown', this.handleMouseDown);

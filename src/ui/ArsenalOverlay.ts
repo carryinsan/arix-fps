@@ -4,7 +4,6 @@ import { RARITY_HEX, summarizeLootDistribution, type WorldLootSpawn } from '../w
 import { CHARACTER_REGISTRY } from '../characters/CharacterRegistry';
 import type { CharacterId } from '../characters/CharacterTypes';
 import {
-  CATEGORY_BALLISTIC_PROFILES,
   type ProjectileImpactEvent,
   type WeaponCombatTelemetry
 } from '../arsenal/weapons/BallisticPhysicsEngine';
@@ -261,7 +260,7 @@ export class ArsenalOverlay {
     }
 
     const m = this.lastMatch ?? this.engine.match.getHUDState();
-    const hash = `${tel.weaponId}|${tel.magAmmo}/${tel.magCapacity}|${tel.reloading ? 1 : 0}|${m.playerHp}/${m.playerMaxHp}|${m.playerGlooWalls}|${this.engine.controller.getCameraMode()}|${this.engine.avatar.getCharacterId()}`;
+    const hash = `${tel.weaponId}|${tel.magAmmo}/${tel.magCapacity}|${tel.reloading ? 1 : 0}|${m.playerHp}/${m.playerMaxHp}|${m.playerGlooWalls}/${m.playerGlooMax}|${m.glooRegenRemainingSec}|${this.engine.avatar.getCharacterId()}`;
     if (hash !== this.lastBarHash) {
       this.lastBarHash = hash;
       this.renderCombatBar();
@@ -316,56 +315,31 @@ export class ArsenalOverlay {
   public renderCombatBar(): void {
     const t = this.lastCombat ?? this.engine.ballistics.getTelemetry();
     const m = this.lastMatch ?? this.engine.match.getHUDState();
-    const persp = this.engine.controller.getCameraMode() === 'third-person' ? 'TPP' : 'FPP';
-    const charId = this.engine.avatar.getCharacterId();
-    const charName = CHARACTER_REGISTRY.find((c) => c.id === charId)?.name ?? charId.toUpperCase();
     const hpPct = Math.max(0, Math.min(100, Math.round((m.playerHp / m.playerMaxHp) * 100)));
     const hpColor = hpPct > 50 ? '#22c55e' : hpPct > 25 ? '#f59e0b' : '#ef4444';
     const ammoText = t.reloading
       ? '<span style="color:#f59e0b;">RELOADING...</span>'
       : `<span style="color:#38bdf8;font-size:14px;">${t.magAmmo}</span><span style="color:#64748b;">/${t.magCapacity}</span>`;
 
-    const vel = t.category ? CATEGORY_BALLISTIC_PROFILES[t.category].muzzleVelocityMps : 0;
+    const regenSub = m.glooRegenRemainingSec > 0 ? `<span style="color:#94a3b8;font-size:10px;margin-left:4px;">+${m.glooRegenRemainingSec}s</span>` : '';
 
     this.combatEl.innerHTML = `
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <div style="min-width:82px;">
+      <div style="display:flex;gap:10px;align-items:center;">
+        <div style="min-width:90px;">
           <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;"><span>HP</span><strong style="color:${hpColor};">${m.playerHp}/${m.playerMaxHp}</strong></div>
           <div style="height:6px;background:rgba(148,163,184,0.2);border-radius:4px;overflow:hidden;margin-top:2px;"><div style="width:${hpPct}%;height:100%;background:${hpColor};"></div></div>
         </div>
         <div style="width:1px;height:22px;background:rgba(148,163,184,0.25)"></div>
-        <div><span style="color:#94a3b8;font-size:10px;">AGENT</span><div style="font-weight:800;color:#e2e8f0;">${charName}</div></div>
+        <div><span style="color:#94a3b8;font-size:10px;">${t.category ?? 'NONE'} &bull; ${t.scopeZoom}x</span><div>${ammoText}</div></div>
         <div style="width:1px;height:22px;background:rgba(148,163,184,0.25)"></div>
-        <div><span style="color:#94a3b8;font-size:10px;">${t.category ?? 'NONE'} &bull; ${t.scopeZoom}x &bull; ${vel}m/s</span><div>${ammoText}</div></div>
-        <button id="veyra-gloo-btn" style="background:#0284c7;color:#fff;border:none;border-radius:6px;padding:6px 9px;font-weight:800;cursor:pointer;">Gloo [F] (${m.playerGlooWalls})</button>
-        <button id="veyra-fire-btn" style="background:#dc2626;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-weight:800;cursor:pointer;">FIRE</button>
-        <button id="veyra-reload-btn" style="background:#334155;color:#fff;border:none;border-radius:6px;padding:6px 8px;font-weight:700;cursor:pointer;">Reload [R]</button>
-        <button id="veyra-cam-btn" style="background:#0f766e;color:#fff;border:none;border-radius:6px;padding:6px 8px;font-weight:700;cursor:pointer;">${persp} [V]</button>
-        <button id="veyra-unstuck-btn" style="background:#475569;color:#fff;border:none;border-radius:6px;padding:6px 8px;font-weight:700;cursor:pointer;" title="Emergency free-space unstuck">Unstuck [U]</button>
+        <button id="veyra-gloo-btn" style="background:rgba(2,132,199,0.28);border:1px solid #38bdf8;color:#f8fafc;border-radius:7px;padding:5px 10px;font-weight:800;cursor:pointer;" title="Smart Gloo Wall (Tap F) — Regens 1/min">${m.playerGlooWalls}/${m.playerGlooMax} <span style="color:#38bdf8;">G</span>${regenSub}</button>
       </div>
     `;
 
     this.combatEl.querySelector('#veyra-gloo-btn')?.addEventListener('click', () => {
       const ok = this.engine.deploySmartGlooWall();
-      this.showToast(ok ? 'Smart Gloo Wall deployed directly in front!' : 'No Gloo Walls remaining — loot more on ground!');
+      this.showToast(ok ? 'Smart Gloo Wall deployed!' : 'Gloo Wall regenerating (1/min)...');
       this.renderCombatBar();
-    });
-    this.combatEl.querySelector('#veyra-fire-btn')?.addEventListener('click', () => {
-      this.engine.fireEquippedWeapon();
-      this.renderCombatBar();
-    });
-    this.combatEl.querySelector('#veyra-reload-btn')?.addEventListener('click', () => {
-      this.engine.reloadEquippedWeapon();
-      this.renderCombatBar();
-    });
-    this.combatEl.querySelector('#veyra-cam-btn')?.addEventListener('click', () => {
-      const next = this.engine.controller.toggleCameraMode();
-      this.showToast(next === 'third-person' ? 'Third-Person Character View (TPP)' : 'First-Person Viewmodel (FPP)');
-      this.renderCombatBar();
-    });
-    this.combatEl.querySelector('#veyra-unstuck-btn')?.addEventListener('click', () => {
-      this.engine.physics.unstuckPlayer();
-      this.showToast('Unstuck: lifted to nearest clear surface');
     });
   }
 

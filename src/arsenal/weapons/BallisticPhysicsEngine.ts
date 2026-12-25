@@ -494,8 +494,8 @@ export class BallisticPhysicsEngine {
           const maxStepSq = (stepDist + 2.5) * (stepDist + 2.5);
           if (dx * dx + dz * dz > maxStepSq) continue;
 
-          // Head hitbox (y + 1.50 .. y + 1.88)
-          const headBox: ColliderBox = { cx: bot.x, cy: bot.y + 1.68, cz: bot.z, hx: 0.24, hy: 0.21, hz: 0.24 };
+          // Head hitbox (bigger head on 1.28x scaled bots: y + 1.78 .. y + 2.38)
+          const headBox: ColliderBox = { cx: bot.x, cy: bot.y + 2.08, cz: bot.z, hx: 0.34, hy: 0.30, hz: 0.34 };
           const tHead = segmentIntersectsAABB(pr.prevPos, pr.pos, headBox);
           if (tHead !== null && tHead < bestBotT) {
             bestBotT = tHead;
@@ -503,8 +503,8 @@ export class BallisticPhysicsEngine {
             hitZone = 'head';
           }
 
-          // Body hitbox (y + 0.12 .. y + 1.50)
-          const bodyBox: ColliderBox = { cx: bot.x, cy: bot.y + 0.82, cz: bot.z, hx: 0.36, hy: 0.68, hz: 0.32 };
+          // Body hitbox (1.28x scaled torso & legs: y + 0.16 .. y + 1.78)
+          const bodyBox: ColliderBox = { cx: bot.x, cy: bot.y + 0.98, cz: bot.z, hx: 0.48, hy: 0.80, hz: 0.44 };
           const tBody = segmentIntersectsAABB(pr.prevPos, pr.pos, bodyBox);
           if (tBody !== null && tBody < bestBotT) {
             bestBotT = tBody;

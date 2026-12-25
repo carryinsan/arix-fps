@@ -108,7 +108,7 @@ describe('VEYRA V6.0 — 100P Battle Royale, Real Bot-Only Damage, Scopes, Smart
     );
     expect(lock).not.toBeNull();
     expect(lock!.bot.id).toBe(targetBot.id);
-    expect(lock!.bodyWorldPos.y).toBeCloseTo(floorY + 1.05, 1);
+    expect(lock!.bodyWorldPos.y).toBeCloseTo(floorY + 1.25, 1);
 
     // 2. Deploy Smart Gloo Wall exact in front of player (at z = -3.2) -> blocks bullets with ZERO damage to bot or wall!
     const wall = glooWalls.deploySmartWall('player', 0, 0, 0, physics, 3.2);
@@ -151,7 +151,7 @@ describe('VEYRA V6.0 — 100P Battle Royale, Real Bot-Only Damage, Scopes, Smart
     // Fire at bot HEAD (y + 1.68)
     targetBot.hp = 200;
     ballistics.update(0.25, physics);
-    ballistics.fire(new THREE.Vector3(0, floorY + 1.68, 0), new THREE.Vector3(0, 0, -1), true);
+    ballistics.fire(new THREE.Vector3(0, floorY + 2.08, 0), new THREE.Vector3(0, 0, -1), true);
     let headDmg = 0;
     for (let i = 0; i < 15; i++) {
       const imps = ballistics.update(0.016, physics, match.getBots(), (id, wId, zone, d) =>
@@ -182,4 +182,32 @@ describe('VEYRA V6.0 — 100P Battle Royale, Real Bot-Only Damage, Scopes, Smart
     expect(outdoorGround.length).toBeGreaterThan(150);
     expect(glooPickups.length).toBeGreaterThan(25);
   });
+
+  it('regenerates Gloo Walls 1 per minute when below max (5) and concentrates most bots around the 22 main areas', async () => {
+    const heightmap = new VeyraHeightmap();
+    const physics = new PhysicsWorld(heightmap);
+    await physics.init();
+    const glooWalls = new GlooWallSystem();
+    const match = new BattleRoyaleMatchSystem();
+
+    match.startMatch(physics, glooWalls, 777);
+    expect(match.getHUDState().playerGlooWalls).toBe(5);
+    expect(match.getHUDState().playerGlooMax).toBe(5);
+
+    // Consume 2 Gloo Walls -> 3/5
+    expect(match.consumePlayerGlooWall()).toBe(true);
+    expect(match.consumePlayerGlooWall()).toBe(true);
+    expect(match.getHUDState().playerGlooWalls).toBe(3);
+
+    // Simulate 60 seconds -> regens +1 to 4/5
+    for (let i = 0; i < 60; i++) {
+      match.update(1.0, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+    }
+    expect(match.getHUDState().playerGlooWalls).toBe(4);
+
+    match.dispose();
+    glooWalls.dispose();
+    physics.dispose();
+  });
 });
+

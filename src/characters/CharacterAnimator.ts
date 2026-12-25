@@ -341,9 +341,9 @@ export class CharacterAnimator {
         this.nodes.leftForearm.rotation.x = reloading ? -0.85 + reloadWave : raising ? -0.52 : -0.78;
       }
     }
-    if (this.nodes.chest && kick > 0.01) {
-      this.nodes.chest.rotation.x -= kick * 0.14;
-    }
+    // Keep torso & spine upright while holding/aiming weapon (zero awkward forward bend!)
+    if (this.nodes.spine) this.nodes.spine.rotation.x = 0;
+    if (this.nodes.chest) this.nodes.chest.rotation.x = -kick * 0.06;
   }
 
   public dispose(): void {

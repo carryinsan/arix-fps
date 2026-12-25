@@ -79,6 +79,7 @@ export class PlayerAvatarSystem {
     applyCustomizationToRig(loaded.scene, id, profile.defaultCustomization);
 
     this.activeRig = loaded.scene;
+    this.activeRig.scale.setScalar(1.26);
     this.group.add(this.activeRig);
     this.animator.bind(this.activeRig, loaded.clips);
 

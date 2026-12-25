@@ -270,7 +270,7 @@ export class PhysicsWorld {
         // Test 8 radial escape directions + slight upward lift to clear overlapping corners/seams
         const dirs: Array<[number, number, number]> = [
           [dx * 0.65, 0.24, dz * 0.65],
-          [0, 0.30, 0],
+          [0.28, 0.06, -0.28],
           [0.32, 0.18, 0],
           [-0.32, 0.18, 0],
           [0, 0.18, 0.32],
@@ -292,7 +292,7 @@ export class PhysicsWorld {
         // Hard overlap recovery: if capsule was completely embedded inside a streamed collider, lift cleanly
         if (!escaped && this.stuckFrames >= 6) {
           const capsuleBottomOffset = WORLD_CONFIG.playerHalfHeight + WORLD_CONFIG.playerRadius;
-          const freeY = Math.max(cur.y + 0.38, this.sampleHardFloor(cur.x + dx, cur.z + dz) + capsuleBottomOffset + 0.12);
+          const freeY = Math.max(cur.y + 0.12, this.sampleHardFloor(cur.x + dx, cur.z + dz) + capsuleBottomOffset + 0.12);
           corrected = { x: dx * 0.65, y: freeY - cur.y, z: dz * 0.65 };
           this.stuckFrames = 0;
         }
@@ -301,26 +301,43 @@ export class PhysicsWorld {
       this.stuckFrames = 0;
     }
 
-    // 3. V5.0 Strict Anti-Flying Guard:
-    // Never allow autostep/penetration resolution to launch the player upward when walking/going downhill!
-    const maxUpwardStep = dy > 0 ? dy + 0.12 : 0.36;
-    const clampedCorrY = Math.min(corrected.y, maxUpwardStep);
-
-    let nx = cur.x + corrected.x;
-    let ny = cur.y + clampedCorrY;
-    let nz = cur.z + corrected.z;
-
-    const bound = WORLD_CONFIG.halfSizeMeters - 15;
-    nx = Math.max(-bound, Math.min(bound, nx));
-    nz = Math.max(-bound, Math.min(bound, nz));
-
-    // 4. V5.0 Hard Solid Road & Terrain Floor Clamp:
-    // Guarantees the player NEVER sinks beneath any road, highway, bridge, railway, or terrain slope.
-    const hardFloorY = this.sampleHardFloor(nx, nz);
+    // 3. V6.1 Bulletproof Anti-Flying Guard:
+    // Unless the player explicitly jumped (dy > 0.01), NEVER allow autostep/seams/radial probes
+    // to launch the player upward into the air mid-way!
     const capsuleBottomOffset = WORLD_CONFIG.playerHalfHeight + WORLD_CONFIG.playerRadius;
+    const floorBefore = this.sampleHardFloor(cur.x, cur.z);
+    const candX = Math.max(-(WORLD_CONFIG.halfSizeMeters - 15), Math.min(WORLD_CONFIG.halfSizeMeters - 15, cur.x + corrected.x));
+    const candZ = Math.max(-(WORLD_CONFIG.halfSizeMeters - 15), Math.min(WORLD_CONFIG.halfSizeMeters - 15, cur.z + corrected.z));
+    const floorAfter = this.sampleHardFloor(candX, candZ);
+    const onElevatedStructure = cur.y > floorBefore + capsuleBottomOffset + 0.55;
+
+    let maxUpwardStep: number;
+    if (reqJump) {
+      maxUpwardStep = dy + 0.08;
+    } else if (onElevatedStructure) {
+      // Allow climbing indoor 2-story stair risers smoothly without ever launching skyward
+      maxUpwardStep = 0.24;
+    } else {
+      // Outdoor ground/roads/hills: only allow rising as much as the actual terrain/road slope + small step
+      maxUpwardStep = Math.max(0.18, Math.max(0, floorAfter - floorBefore) + 0.14);
+    }
+
+    const clampedCorrY = Math.min(corrected.y, maxUpwardStep);
+    const nx = candX;
+    let ny = cur.y + clampedCorrY;
+    const nz = candZ;
+
+    // 4. V6.1 Hard Solid Road & Terrain Floor Clamp + Downhill Glue:
+    // Guarantees the player NEVER sinks beneath any road/terrain AND never floats mid-way down a slope.
+    const hardFloorY = floorAfter;
     const minCenterY = hardFloorY + capsuleBottomOffset;
 
-    if (ny <= minCenterY + 0.07) {
+    if (!reqJump && !onElevatedStructure && !grounded && ny > minCenterY && ny - minCenterY < 1.25) {
+      // Pull gently down onto downhill terrain/road if not standing on a structure
+      ny = Math.max(minCenterY, ny - 0.16);
+    }
+
+    if (ny <= minCenterY + 0.08) {
       if (ny < minCenterY) ny = minCenterY;
       grounded = true;
     }

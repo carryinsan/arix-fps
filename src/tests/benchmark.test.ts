@@ -77,12 +77,12 @@ describe('VEYRA V3.9 Deterministic 5-Region GPU Benchmark Runner & Percentile Ma
     expect(report.overall.onePercentLowFps).toBe(60);
     expect(report.overall.p99Fps).toBe(60);
     expect(report.methodology.percentileMethod).toBe('nearest-rank (ceil(p * n) - 1)');
-    expect(report.version).toContain('6.0.0');
+    expect(report.version).toContain('6.1.0');
   });
 
-  it('keeps package.json version and WORLD_CONFIG.version synchronized at 6.0.0', () => {
+  it('keeps package.json version and WORLD_CONFIG.version synchronized at 6.1.0', () => {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as { version: string };
-    expect(pkg.version).toBe('6.0.0');
+    expect(pkg.version).toBe('6.1.0');
     expect(WORLD_CONFIG.version).toContain(pkg.version);
   });
 });

@@ -93,6 +93,8 @@ export class WorldEngine {
   public onMatchHUDUpdate?: (hud: MatchHUDState) => void;
   public onBotHitFeedback?: (impact: ProjectileImpactEvent) => void;
   private lastCoverStreamPos = new THREE.Vector2(1e9, 1e9);
+  private aerialStreamTimer = 0;
+  private currentAutoLockBodyPos: THREE.Vector3 | null = null;
   public onNearbyLootChange?: (nearest: WorldLootSpawn | null) => void;
   public onCombatTelemetry?: (telemetry: WeaponCombatTelemetry) => void;
 
@@ -404,8 +406,14 @@ export class WorldEngine {
         : this.veyraCamera.camera.position;
     const camPos = this.veyraCamera.camera.position;
 
-    this.chunkStreamer.update(focusPos.x, focusPos.z, false);
-    this.contentStreamer.update(focusPos.x, focusPos.z, dt, false);
+    const isAerialPhase = this.match.getPhase() === 'plane_drop' || this.match.getPhase() === 'skydiving';
+    this.controller.setAerialLocked(isAerialPhase);
+    this.aerialStreamTimer += dt;
+    if (!isAerialPhase || this.aerialStreamTimer >= 0.30) {
+      this.aerialStreamTimer = 0;
+      this.chunkStreamer.update(focusPos.x, focusPos.z, false);
+      this.contentStreamer.update(focusPos.x, focusPos.z, dt, false);
+    }
     this.lighting.update(camPos);
     this.envLighting.update(this.lighting.daylightFactor);
     this.vegetation.update(this.elapsed);
@@ -432,7 +440,7 @@ export class WorldEngine {
     }
 
     const playerPos = this.mode === 'first-person' ? this.physics.getPlayerPosition() : focusPos;
-    const nearest = this.loot.update(playerPos.x, playerPos.y, playerPos.z, dt);
+    const nearest = isAerialPhase ? null : this.loot.update(playerPos.x, playerPos.y, playerPos.z, dt);
     this.currentNearestLoot = nearest;
     const nearestId = nearest ? nearest.id : null;
     if (nearestId !== this.lastNearestLootId) {
@@ -449,8 +457,8 @@ export class WorldEngine {
     this.ballistics.setActiveWeapon(activeWpnId);
     this.avatar.setEquippedWeapon(activeWpnId);
 
-    // Stream solid opaque rock & tree trunk colliders around player so no one or bullet passes through
-    if (this.mode === 'first-person') {
+    // Stream solid opaque rock & tree trunk colliders around player (skip while aerial to prevent drop lag)
+    if (this.mode === 'first-person' && !isAerialPhase) {
       const pNow = this.physics.getPlayerPosition();
       if (Math.hypot(pNow.x - this.lastCoverStreamPos.x, pNow.z - this.lastCoverStreamPos.y) > 22) {
         this.lastCoverStreamPos.set(pNow.x, pNow.z);
@@ -500,14 +508,16 @@ export class WorldEngine {
       this.avatar.setAiming(aiming || firing);
       this.controller.updateScopeZoom(dt, this.ballistics.getActiveScopeZoom());
 
-      // Settings -> Auto-Lock (Enemy Body Only, never head!)
-      if (this.controller.isAutoLockBodyEnabled() && (aiming || firing)) {
+      // Settings -> Auto-Lock (Enemy Body Only, never head!): locks smoothly whenever enabled & enemy is in sight cone
+      this.currentAutoLockBodyPos = null;
+      if (this.controller.isAutoLockBodyEnabled()) {
         const lockTarget = this.match.findAutoLockBodyTarget(
           this.veyraCamera.camera.position,
           this.controller.getAimDirection(),
           this.physics
         );
         if (lockTarget) {
+          this.currentAutoLockBodyPos = lockTarget.bodyWorldPos;
           this.controller.applyAutoLockAim(lockTarget.bodyWorldPos, dt);
         }
       }
@@ -638,7 +648,13 @@ export class WorldEngine {
       this.veyraCamera.camera,
       this.veyraCamera.camera.position
     );
-    const aimDir = this.controller.getAimDirection();
+    const camPos = this.veyraCamera.camera.position;
+    const camDir = this.controller.getAimDirection();
+    // Converge muzzle trajectory onto exact crosshair world point (or Auto-Lock body center) -> zero TPP parallax miss!
+    const targetPoint = this.currentAutoLockBodyPos
+      ? this.currentAutoLockBodyPos.clone()
+      : camPos.clone().addScaledVector(camDir, 110);
+    const aimDir = targetPoint.sub(muzzle).normalize();
     const res = this.ballistics.fire(muzzle, aimDir, this.controller.isAiming());
     if (res.fired && res.weapon) {
       this.avatar.triggerFire(res.recoilKick);
@@ -671,13 +687,22 @@ export class WorldEngine {
   }
 
   public startBattleRoyaleMatch(): void {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     this.setMode('first-person');
+    this.controller.setAerialLocked(true);
     this.match.startMatch(this.physics, this.glooWalls);
     this.onMatchHUDUpdate?.(this.match.getHUDState());
   }
 
   public jumpFromMatchPlane(): boolean {
     const jumped = this.match.jumpFromPlane();
+    if (jumped) {
+      if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    }
     if (jumped) {
       this.onMatchHUDUpdate?.(this.match.getHUDState());
     }
@@ -688,9 +713,9 @@ export class WorldEngine {
     if (this.mode !== 'first-person') return false;
     const phase = this.match.getPhase();
     if (phase === 'plane_drop' || phase === 'skydiving') return false;
-    if (phase === 'active' && !this.match.consumePlayerGlooWall()) return false;
+    if (!this.match.consumePlayerGlooWall()) return false;
     const pos = this.physics.getPlayerPosition();
-    this.glooWalls.deploySmartWall('player', pos.x, pos.z, this.controller.getYawRad(), this.physics, 3.2);
+    this.glooWalls.deploySmartWall('player', pos.x, pos.z, this.controller.getYawRad(), this.physics, 3.0);
     this.onMatchHUDUpdate?.(this.match.getHUDState());
     return true;
   }

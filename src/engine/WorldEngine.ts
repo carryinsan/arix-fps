@@ -1,0 +1,459 @@
+import * as THREE from 'three';
+import {
+  QUALITY_PRESETS,
+  WORLD_CONFIG,
+  type ExplorerMode,
+  type QualityPreset,
+  type QualitySettings
+} from '../config/world.config';
+import { VeyraRenderer } from './Renderer';
+import { VeyraCamera } from './Camera';
+import { VeyraLighting } from './Lighting';
+import { AssetManager, type AssetStats } from '../assets/AssetManager';
+import { VeyraHeightmap } from '../world/terrain/Heightmap';
+import { ChunkStreamer } from '../world/streaming/ChunkStreamer';
+import { WorldContentStreamer } from '../world/streaming/WorldContentStreamer';
+import { RegionSystem, type RegionalContext } from '../world/regions/RegionSystem';
+import { WaterSystem } from '../world/water/WaterSystem';
+import { InfrastructureSystem } from '../world/roads/InfrastructureSystem';
+import { VegetationSystem } from '../world/vegetation/VegetationSystem';
+import { WeatherSystem, type WeatherMode } from '../world/atmosphere/WeatherSystem';
+import { PhysicsWorld } from '../physics/PhysicsWorld';
+import { ExplorerController } from '../controls/ExplorerController';
+import { OrbitInspector } from '../controls/OrbitInspector';
+import { PerformanceMonitor } from '../quality/PerformanceMonitor';
+import { BenchmarkRunner, type BenchmarkReport } from '../quality/BenchmarkRunner';
+import { getMemoryDisposalStats } from '../quality/MemoryManager';
+import type { POIDefinition } from '../world/locations/poi.data';
+
+export type WorldLayerKey =
+  | 'terrain'
+  | 'buildings'
+  | 'roads'
+  | 'water'
+  | 'vegetation'
+  | 'weather';
+
+export interface EngineTelemetry {
+  fps: number;
+  onePercentLowFps: number;
+  frameTimeMs: number;
+  p95FrameMs: number;
+  drawCalls: number;
+  triangles: number;
+  loadedChunks: number;
+  detailedDistricts: number;
+  simplifiedDistricts: number;
+  terrainColliders: number;
+  staticColliders: number;
+  physicsReady: boolean;
+  assets: AssetStats;
+  disposedGeometries: number;
+  position: { x: number; y: number; z: number };
+  headingDeg: number;
+  context: RegionalContext;
+}
+
+/**
+ * V2.8 Master WorldEngine coordinating Three.js rendering, AssetManager (GLB + 512px PBR PNGs),
+ * ChunkStreamer (16x16 terrain), WorldContentStreamer (20 districts + LOD + safe disposal),
+ * WeatherSystem, OrbitInspector (3D World Inspection), and Rapier 3D physics.
+ */
+export class WorldEngine {
+  public readonly scene: THREE.Scene;
+  public readonly heightmap: VeyraHeightmap;
+  public readonly veyraRenderer: VeyraRenderer;
+  public readonly veyraCamera: VeyraCamera;
+  public readonly assets: AssetManager;
+  public readonly lighting: VeyraLighting;
+  public readonly regionSystem: RegionSystem;
+  public readonly physics: PhysicsWorld;
+  public readonly controller: ExplorerController;
+  public readonly orbitInspector: OrbitInspector;
+
+  private readonly chunkStreamer: ChunkStreamer;
+  private readonly contentStreamer: WorldContentStreamer;
+  private readonly waterSystem: WaterSystem;
+  private readonly infrastructure: InfrastructureSystem;
+  private readonly vegetation: VegetationSystem;
+  private readonly weatherSystem: WeatherSystem;
+  private readonly perfMonitor: PerformanceMonitor;
+  private readonly benchmarkRunner = new BenchmarkRunner();
+  private benchmarkResolve: ((report: BenchmarkReport) => void) | null = null;
+
+  private quality: QualitySettings;
+  private mode: ExplorerMode = 'overview';
+  private rafId = 0;
+  private lastTime = 0;
+  private elapsed = 0;
+  private physicsAccumulator = 0;
+  private telemetryTimer = 0;
+  private onTelemetry?: (t: EngineTelemetry) => void;
+
+  constructor(
+    container: HTMLElement,
+    initialPreset: QualityPreset = 'medium',
+    onPointerLockChange?: (locked: boolean) => void
+  ) {
+    this.quality = { ...QUALITY_PRESETS[initialPreset] };
+    this.scene = new THREE.Scene();
+    this.heightmap = new VeyraHeightmap(202607);
+    this.perfMonitor = new PerformanceMonitor();
+
+    this.veyraRenderer = new VeyraRenderer(container, this.quality);
+    this.assets = new AssetManager(this.veyraRenderer.renderer);
+
+    this.veyraCamera = new VeyraCamera(
+      (container.clientWidth || window.innerWidth) /
+        Math.max(1, container.clientHeight || window.innerHeight),
+      this.quality.fov
+    );
+    this.lighting = new VeyraLighting(this.scene, this.quality);
+    this.regionSystem = new RegionSystem(this.heightmap);
+    this.physics = new PhysicsWorld(this.heightmap);
+
+    this.chunkStreamer = new ChunkStreamer(
+      this.heightmap,
+      this.quality,
+      {
+        onChunkLoaded: (cx, cz) => this.physics.addTerrainChunkCollider(cx, cz),
+        onChunkUnloaded: (cx, cz) => this.physics.removeTerrainChunkCollider(cx, cz)
+      },
+      this.assets
+    );
+    this.scene.add(this.chunkStreamer.group);
+
+    this.contentStreamer = new WorldContentStreamer(
+      this.heightmap,
+      this.quality,
+      this.assets,
+      {
+        onDistrictCollidersAdded: (poiId, boxes) =>
+          this.physics.addDistrictColliders(poiId, boxes),
+        onDistrictCollidersRemoved: (poiId) =>
+          this.physics.removeDistrictColliders(poiId)
+      }
+    );
+    this.scene.add(this.contentStreamer.group);
+
+    this.waterSystem = new WaterSystem(this.heightmap, this.quality);
+    this.scene.add(this.waterSystem.group);
+
+    this.infrastructure = new InfrastructureSystem(this.heightmap);
+    this.scene.add(this.infrastructure.group);
+
+    this.vegetation = new VegetationSystem(this.heightmap, this.quality);
+    this.scene.add(this.vegetation.group);
+
+    this.weatherSystem = new WeatherSystem();
+    this.scene.add(this.weatherSystem.group);
+
+    this.controller = new ExplorerController(
+      this.veyraCamera.camera,
+      this.veyraRenderer.renderer.domElement,
+      this.physics,
+      onPointerLockChange
+    );
+
+    this.orbitInspector = new OrbitInspector(
+      this.veyraCamera.camera,
+      this.veyraRenderer.renderer.domElement,
+      this.heightmap
+    );
+
+    window.addEventListener('resize', this.handleResize);
+  }
+
+  public async init(onProgress?: (pct: number, label: string) => void): Promise<void> {
+    onProgress?.(20, 'Preloading bundled V2.8 GLB models & 512px PBR textures...');
+    await this.assets.preloadCoreAssets();
+
+    onProgress?.(48, 'Initializing Rapier 3D WebAssembly physics...');
+    await this.physics.init();
+
+    onProgress?.(68, 'Registering bridge & infrastructure collision decks...');
+    this.physics.addStaticBoxColliders(this.infrastructure.colliders);
+
+    onProgress?.(85, 'Streaming initial island terrain & Meridian Basin districts...');
+    this.chunkStreamer.update(0, 0, true);
+    this.contentStreamer.update(0, 0, 0.016, true);
+
+    onProgress?.(100, 'Veyra V2.8 World Quality Assurance Edition ready.');
+    this.lastTime = performance.now();
+    this.loop(this.lastTime);
+  }
+
+  public setTelemetryHandler(cb: (t: EngineTelemetry) => void): void {
+    this.onTelemetry = cb;
+  }
+
+  public setMode(mode: ExplorerMode): void {
+    this.mode = mode;
+    this.controller.setActive(mode === 'first-person');
+    this.orbitInspector.setActive(mode === 'inspect-3d');
+    this.contentStreamer.setForceOverviewSilhouettes(mode === 'inspect-3d');
+
+    if (mode === 'overview') {
+      this.veyraCamera.setScenicOverview();
+    } else if (mode === 'inspect-3d') {
+      this.orbitInspector.update(0.016);
+    }
+  }
+
+  public getMode(): ExplorerMode {
+    return this.mode;
+  }
+
+  public setLayerVisible(layer: WorldLayerKey, visible: boolean): void {
+    switch (layer) {
+      case 'terrain':
+        this.chunkStreamer.group.visible = visible;
+        break;
+      case 'buildings':
+        this.contentStreamer.group.visible = visible;
+        break;
+      case 'roads':
+        this.infrastructure.group.visible = visible;
+        break;
+      case 'water':
+        this.waterSystem.group.visible = visible;
+        break;
+      case 'vegetation':
+        this.vegetation.group.visible = visible;
+        break;
+      case 'weather':
+        this.weatherSystem.group.visible = visible;
+        break;
+    }
+  }
+
+  public inspectPOIIn3D(poi: POIDefinition): void {
+    this.setMode('inspect-3d');
+    this.orbitInspector.focusPoint(poi.x, poi.z, 260);
+    this.chunkStreamer.update(poi.x, poi.z, true);
+    this.contentStreamer.update(poi.x, poi.z, 0.016, true);
+  }
+
+  public explorePOI(poi: POIDefinition): void {
+    const wx = poi.x + poi.viewpointOffset.x;
+    const wz = poi.z + poi.viewpointOffset.z;
+    const wy = this.heightmap.getHeight(wx, wz) + poi.viewpointOffset.y;
+
+    this.chunkStreamer.update(wx, wz, true);
+    this.contentStreamer.update(wx, wz, 0.016, true);
+    this.setMode('first-person');
+    this.controller.teleport(wx, wy, wz, poi.viewpointOffset.yawDeg);
+  }
+
+  public exploreCoordinates(wx: number, wz: number): void {
+    const wy = this.heightmap.getHeight(wx, wz) + 2.2;
+    this.chunkStreamer.update(wx, wz, true);
+    this.contentStreamer.update(wx, wz, 0.016, true);
+    this.setMode('first-person');
+    this.controller.teleport(wx, wy, wz, 0);
+  }
+
+  public setQualityPreset(preset: QualityPreset): void {
+    this.quality = { ...QUALITY_PRESETS[preset] };
+    this.veyraRenderer.applyQuality(this.quality);
+    this.lighting.setQuality(this.quality);
+    this.chunkStreamer.setQuality(this.quality);
+    this.contentStreamer.setQuality(this.quality);
+    this.waterSystem.setQuality(this.quality);
+    this.vegetation.rebuild(this.quality);
+    this.veyraCamera.setFov(this.quality.fov);
+  }
+
+  public setWeatherMode(mode: WeatherMode): void {
+    this.weatherSystem.setMode(mode);
+  }
+
+  public setTimeOfDay(hours: number): void {
+    this.lighting.setTimeOfDay(hours);
+  }
+
+  public setFov(fov: number): void {
+    this.quality.fov = fov;
+    this.veyraCamera.setFov(fov);
+  }
+
+  public setAmbientAudio(enabled: boolean): void {
+    this.regionSystem.setAudioEnabled(enabled);
+  }
+
+
+  public getGpuRendererString(): string {
+    try {
+      const gl = this.veyraRenderer.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        return String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL));
+      }
+      return String(gl.getParameter(gl.RENDERER));
+    } catch {
+      return 'unknown-webgl';
+    }
+  }
+
+  public isBenchmarkRunning(): boolean {
+    return this.benchmarkRunner.isRunning();
+  }
+
+  /**
+   * Runs the deterministic 5-region GPU benchmark in 3D Inspection mode and resolves
+   * with a structured BenchmarkReport containing real measured FPS, 1% lows, and draw calls.
+   */
+  public runBenchmark(): Promise<BenchmarkReport> {
+    return new Promise<BenchmarkReport>((resolve) => {
+      this.benchmarkResolve = resolve;
+      const firstWp = this.benchmarkRunner.start();
+      this.inspectPOIIn3D(BenchmarkRunner.findPOIForWaypoint(firstWp));
+    });
+  }
+
+  private readonly loop = (now: number): void => {
+    this.rafId = requestAnimationFrame(this.loop);
+
+    const rawDt = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    const dt = Math.min(0.1, Math.max(0.0001, rawDt));
+    this.elapsed += dt;
+    this.perfMonitor.recordFrame(rawDt * 1000);
+
+    if (this.mode === 'first-person') {
+      this.physicsAccumulator += dt;
+      const step = WORLD_CONFIG.physicsStep;
+      let substeps = 0;
+      while (this.physicsAccumulator >= step && substeps < 4) {
+        this.controller.fixedUpdate(step);
+        this.physicsAccumulator -= step;
+        substeps++;
+      }
+    } else if (this.mode === 'inspect-3d') {
+      this.orbitInspector.update(dt);
+    } else {
+      const orbitAngle = this.elapsed * 0.032;
+      this.veyraCamera.camera.position.set(
+        Math.sin(orbitAngle) * 2100,
+        1380,
+        Math.cos(orbitAngle) * 2100
+      );
+      this.veyraCamera.camera.lookAt(0, 90, 0);
+    }
+
+    const focusPos =
+      this.mode === 'inspect-3d'
+        ? this.orbitInspector.getTarget()
+        : this.veyraCamera.camera.position;
+    const camPos = this.veyraCamera.camera.position;
+
+    this.chunkStreamer.update(focusPos.x, focusPos.z, false);
+    this.contentStreamer.update(focusPos.x, focusPos.z, dt, false);
+    this.lighting.update(camPos);
+
+    const regionId = this.heightmap.getDominantRegion(focusPos.x, focusPos.z);
+    this.regionSystem.updateAtmosphere(
+      this.scene,
+      focusPos.x,
+      focusPos.z,
+      this.lighting.daylightFactor,
+      dt,
+      this.weatherSystem.getFogMultiplier()
+    );
+
+    this.weatherSystem.update(camPos, regionId, dt);
+    this.waterSystem.update(
+      this.elapsed,
+      this.lighting.sunDirection,
+      this.lighting.sunLight.color,
+      this.lighting.skyColor
+    );
+
+    this.veyraRenderer.render(this.scene, this.veyraCamera.camera);
+
+    if (this.benchmarkRunner.isRunning()) {
+      const rStats = this.veyraRenderer.getStats();
+      const stepRes = this.benchmarkRunner.recordFrame(rawDt, {
+        frameMs: rawDt * 1000,
+        drawCalls: rStats.calls,
+        triangles: rStats.triangles,
+        loadedChunks: this.chunkStreamer.getLoadedChunkCount()
+      });
+      if (stepRes.nextWaypoint) {
+        this.inspectPOIIn3D(BenchmarkRunner.findPOIForWaypoint(stepRes.nextWaypoint));
+      } else if (stepRes.completed && this.benchmarkResolve) {
+        const report = this.benchmarkRunner.buildReport({
+          gpuRenderer: this.getGpuRendererString(),
+          qualityPreset: this.quality.preset,
+          width: window.innerWidth,
+          height: window.innerHeight,
+          dpr: window.devicePixelRatio || 1
+        });
+        const done = this.benchmarkResolve;
+        this.benchmarkResolve = null;
+        done(report);
+      }
+    }
+
+    this.telemetryTimer += rawDt;
+    if (this.telemetryTimer >= 0.25) {
+      this.telemetryTimer = 0;
+      if (this.onTelemetry) {
+        const snap = this.perfMonitor.getSnapshot();
+        const rStats = this.veyraRenderer.getStats();
+        const pStats = this.physics.getStats();
+        const cStats = this.contentStreamer.getStats();
+        const mStats = getMemoryDisposalStats();
+        const pos =
+          this.mode === 'first-person'
+            ? this.physics.getPlayerPosition()
+            : { x: focusPos.x, y: focusPos.y, z: focusPos.z };
+
+        this.onTelemetry({
+          fps: snap.fps,
+          onePercentLowFps: snap.onePercentLowFps,
+          frameTimeMs: snap.avgFrameMs,
+          p95FrameMs: snap.p95FrameMs,
+          drawCalls: rStats.calls,
+          triangles: rStats.triangles,
+          loadedChunks: this.chunkStreamer.getLoadedChunkCount(),
+          detailedDistricts: cStats.detailed,
+          simplifiedDistricts: cStats.simplified,
+          terrainColliders: pStats.terrainColliders,
+          staticColliders: pStats.staticColliders,
+          physicsReady: pStats.ready,
+          assets: this.assets.getStats(),
+          disposedGeometries: mStats.disposedGeometries,
+          position: pos,
+          headingDeg: this.controller.getHeadingDeg(),
+          context: this.regionSystem.getContextAt(pos.x, pos.z)
+        });
+      }
+    }
+  };
+
+  private readonly handleResize = (): void => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.veyraCamera.resize(w, h);
+    this.veyraRenderer.resize(w, h);
+  };
+
+  public dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.handleResize);
+    this.controller.dispose();
+    this.orbitInspector.dispose();
+    this.chunkStreamer.dispose();
+    this.contentStreamer.dispose();
+    this.waterSystem.dispose();
+    this.infrastructure.dispose();
+    this.vegetation.dispose();
+    this.weatherSystem.dispose();
+    this.regionSystem.dispose();
+    this.lighting.dispose();
+    this.assets.dispose();
+    this.physics.dispose();
+    this.veyraRenderer.dispose();
+  }
+}

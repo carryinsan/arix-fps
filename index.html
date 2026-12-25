@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VEYRA V2.8 — World Quality Assurance Edition · 3D Island Explorer</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  </head>
+  <body>
+    <!-- 3D WebGL2 World Canvas Container -->
+    <div id="world-canvas-container"></div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay">
+      <div class="loading-box">
+        <div class="brand-kicker">FINAL RELIABILITY RELEASE · VERSION 2.8</div>
+        <h1 class="brand-title">VEYRA ISLAND</h1>
+        <p class="brand-sub">5 × 5 km · 20 Districts · GLB + 512px PBR Pipeline · Rapier 3D</p>
+        <div class="progress-track">
+          <div id="loading-bar" class="progress-fill"></div>
+        </div>
+        <div id="loading-status" class="loading-status">Initializing world systems...</div>
+      </div>
+    </div>
+
+    <!-- Top Navigation Bar -->
+    <header id="top-bar">
+      <div class="top-brand">
+        <span class="brand-dot"></span>
+        <div>
+          <div class="top-title">VEYRA V2.8</div>
+          <div class="top-meta">FINAL RELIABILITY RELEASE · 20 DISTRICTS</div>
+        </div>
+      </div>
+
+      <div class="mode-switcher" role="tablist">
+        <button id="btn-mode-overview" class="mode-btn active" role="tab">2D Overview</button>
+        <button id="btn-mode-inspect" class="mode-btn" role="tab">3D Inspection</button>
+        <button id="btn-mode-fp" class="mode-btn" role="tab">First Person</button>
+      </div>
+
+      <div class="top-actions">
+        <button id="btn-debug" class="btn-ghost" title="Toggle Telemetry & GPU Benchmark (F3)">FPS / Debug</button>
+        <button id="btn-settings" class="btn-ghost" title="Graphics & Weather Settings">Settings</button>
+        <button id="btn-fullscreen" class="btn-ghost" title="Toggle Fullscreen">Fullscreen</button>
+      </div>
+    </header>
+
+    <!-- Mode A: Full Island 2D Overview Interface -->
+    <section id="overview-layer">
+      <div class="overview-map-stage">
+        <canvas id="overview-canvas"></canvas>
+
+        <div class="map-controls">
+          <button id="btn-zoom-in" class="map-ctrl-btn" title="Zoom In">+</button>
+          <button id="btn-zoom-out" class="map-ctrl-btn" title="Zoom Out">−</button>
+          <button id="btn-zoom-reset" class="map-ctrl-btn" title="Reset View">⌖</button>
+        </div>
+
+        <div class="map-compass" aria-hidden="true">
+          <span>N</span>
+          <div class="compass-arrow">▲</div>
+        </div>
+
+        <div id="map-cursor-readout" class="map-cursor-readout">
+          Hover island for coordinates · Double-click marker or Shift+Click anywhere to explore in 3D
+        </div>
+      </div>
+
+      <aside class="directory-sidebar">
+        <div class="directory-header">
+          <input
+            id="poi-search"
+            type="search"
+            placeholder="Search 20 districts, regions, tags..."
+            autocomplete="off"
+          />
+          <div id="region-filters" class="filter-bar"></div>
+        </div>
+        <div id="poi-list" class="poi-list"></div>
+        <div id="poi-detail" class="poi-detail"></div>
+      </aside>
+    </section>
+
+    <!-- Mode C: Interactive 3D World Inspection Overlay -->
+    <section id="inspect-layer" class="hidden">
+      <div class="inspect-panel">
+        <div class="inspect-title">3D WORLD INSPECTION</div>
+        <div class="inspect-hint">Left-Drag: Orbit/Tilt · Right-Drag: Pan · Wheel: Zoom</div>
+
+        <div class="inspect-section-label">World Layers</div>
+        <div class="layer-toggles">
+          <label><input type="checkbox" data-layer="terrain" checked /> Terrain</label>
+          <label><input type="checkbox" data-layer="buildings" checked /> Districts & GLBs</label>
+          <label><input type="checkbox" data-layer="roads" checked /> Roads & Rail</label>
+          <label><input type="checkbox" data-layer="water" checked /> Water</label>
+          <label><input type="checkbox" data-layer="vegetation" checked /> Vegetation</label>
+          <label><input type="checkbox" data-layer="weather" checked /> Atmosphere</label>
+        </div>
+
+        <div class="inspect-section-label">Fly to District</div>
+        <select id="inspect-poi-select" class="inspect-select"></select>
+
+        <div class="inspect-actions">
+          <button id="btn-inspect-reset" class="btn-ghost">Full Island</button>
+          <button id="btn-inspect-fp" class="btn-primary">Drop In (FPS)</button>
+        </div>
+      </div>
+
+      <div id="inspect-coords" class="inspect-coords">X 0m • Y 0m • Z 0m · Meridian Basin</div>
+    </section>
+
+    <!-- Mode B: First-Person Exploration HUD -->
+    <section id="fp-hud" class="hidden">
+      <div class="hud-top-center">
+        <div id="hud-compass" class="hud-compass">N 000°</div>
+        <div id="hud-region" class="hud-region">Meridian Basin</div>
+        <div id="hud-poi" class="hud-poi">Meridian City</div>
+      </div>
+
+      <div class="hud-bottom-left">
+        <div id="hud-coords" class="hud-coords">X 0m • Y 0m • Z 0m</div>
+        <div id="hud-waypoint" class="hud-waypoint">Target: Meridian City</div>
+        <div class="hud-controls-hint">
+          <span>WASD</span> Move · <span>Shift</span> Sprint · <span>Space</span> Jump ·
+          <span>M</span> Map · <span>ESC</span> Cursor
+        </div>
+      </div>
+
+      <div class="hud-minimap-wrap">
+        <canvas id="minimap-canvas" width="184" height="184"></canvas>
+      </div>
+
+      <div class="crosshair" aria-hidden="true"></div>
+
+      <div id="pointer-lock-prompt" class="lock-prompt">
+        <div class="lock-card">
+          <h3>First-Person Exploration Active</h3>
+          <p>Click to lock mouse look and explore Veyra V2.8 with real Rapier 3D physics.</p>
+          <button id="btn-enter-lock" class="btn-primary">Click to Look Around</button>
+          <button id="btn-back-overview" class="btn-ghost">Return to 2D Overview (M)</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Telemetry / Debug Panel -->
+    <aside id="debug-panel" class="debug-panel hidden"></aside>
+
+    <!-- Settings Modal -->
+    <div id="settings-modal" class="settings-modal hidden"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

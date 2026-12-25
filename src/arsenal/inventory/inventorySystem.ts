@@ -123,7 +123,7 @@ export function createStarterInventory(): InventoryState {
     ],
     vitals: {
       health: 72,
-      maxHealth: 100,
+      maxHealth: 200,
       stamina: 65,
       maxStamina: 100,
       activeRecoveryBonus: 0,

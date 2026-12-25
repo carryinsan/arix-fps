@@ -86,7 +86,9 @@ export class PlayerAvatarSystem {
     const forearm = this.activeRig.getObjectByName('RightForearm') ?? this.activeRig;
     const socket = new THREE.Group();
     socket.name = 'WeaponHandSocket';
-    socket.position.set(0.0, -0.27, 0.08);
+    socket.position.set(-0.04, -0.25, 0.10);
+    // Diagonal carry angle from right upper chest down to left lower abdomen
+    socket.rotation.set(0.28, -0.42, 0.36);
     forearm.add(socket);
     this.handSocket = socket;
 
@@ -144,7 +146,7 @@ export class PlayerAvatarSystem {
       if (this.handSocket) {
         const tp = model.clone(true);
         tp.scale.setScalar(0.95);
-        tp.rotation.set(0, -Math.PI * 0.5, 0);
+        tp.rotation.set(0.18, -Math.PI * 0.5 + 0.22, -0.26);
         this.handSocket.add(tp);
         this.heldThirdPersonMesh = tp;
       }
@@ -179,6 +181,14 @@ export class PlayerAvatarSystem {
           // Keep fallback cleanly
         }
       );
+    }
+  }
+
+  public setAiming(aiming: boolean): void {
+    this.animator.setAiming(aiming);
+    if (this.handSocket) {
+      // Smoothly level weapon forward when ADS/firing, diagonal chest-to-abdomen when moving
+      this.handSocket.rotation.set(aiming ? 0.05 : 0.28, aiming ? -0.06 : -0.42, aiming ? 0.04 : 0.36);
     }
   }
 

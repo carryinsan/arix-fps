@@ -12,7 +12,7 @@ import { POI_DATA } from '../locations/poi.data';
 import type { VeyraHeightmap } from '../terrain/Heightmap';
 import type { RegionId } from '../../config/world.config';
 
-export type LootItemKind = 'weapon' | 'ammo' | 'armor' | 'backpack' | 'medical' | 'attachment';
+export type LootItemKind = 'weapon' | 'ammo' | 'armor' | 'backpack' | 'medical' | 'attachment' | 'gloo_wall';
 
 export interface WorldLootSpawn {
   id: string;
@@ -426,7 +426,130 @@ export function generateWorldLootSpawns(heightmap: VeyraHeightmap, seed = 202604
     }
   }
 
-  return spawns;
+  
+    // 2B. V6.0 Ground-Level Loot Spread: Outside all 22 main areas AND everywhere across the 5x5 km map ground
+    for (let pIdx = 0; pIdx < POI_DATA.length; pIdx++) {
+      const poi = POI_DATA[pIdx];
+      for (let g = 0; g < 6; g++) {
+        const ang = (g / 6) * Math.PI * 2 + rng() * 0.45;
+        const rad = 14 + rng() * 58;
+        const gx = Math.max(-2320, Math.min(2320, poi.x + Math.cos(ang) * rad));
+        const gz = Math.max(-2320, Math.min(2320, poi.z + Math.sin(ang) * rad));
+        const gy = heightmap.getHeight(gx, gz);
+        if (gy < 2.2) continue;
+        const roll = rng();
+        if (roll < 0.62) {
+          const rarity = pickRarity(rng, false);
+          const pool = weaponsByRarity[rarity];
+          const w = pool[Math.floor(rng() * pool.length)] ?? WEAPON_CATALOG[0];
+          spawns.push({
+            id: `ground_poi_${pIdx}_${g}`,
+            kind: 'weapon',
+            itemId: w.id,
+            displayName: w.name,
+            categoryLabel: w.category,
+            rarity: w.rarity,
+            quantity: 1,
+            x: gx,
+            y: gy + 0.16,
+            z: gz,
+            poiId: poi.id,
+            buildingId: null,
+            regionId: poi.region,
+            floor: 1,
+            collected: false
+          });
+        } else if (roll < 0.82) {
+          spawns.push({
+            id: `ground_gloo_${pIdx}_${g}`,
+            kind: 'gloo_wall',
+            itemId: 'gloo_wall_pack',
+            displayName: 'Smart Gloo Wall ×2',
+            categoryLabel: 'Tactical Cover',
+            rarity: 'Uncommon',
+            quantity: 2,
+            x: gx,
+            y: gy + 0.16,
+            z: gz,
+            poiId: poi.id,
+            buildingId: null,
+            regionId: poi.region,
+            floor: 1,
+            collected: false
+          });
+        } else {
+          const med = MEDICAL_CATALOG[Math.floor(rng() * MEDICAL_CATALOG.length)];
+          spawns.push({
+            id: `ground_med_${pIdx}_${g}`,
+            kind: 'medical',
+            itemId: med.id,
+            displayName: med.name,
+            categoryLabel: 'Medical',
+            rarity: 'Common',
+            quantity: 1,
+            x: gx,
+            y: gy + 0.16,
+            z: gz,
+            poiId: poi.id,
+            buildingId: null,
+            regionId: poi.region,
+            floor: 1,
+            collected: false
+          });
+        }
+      }
+    }
+
+    // 2C. Open-World Ground Dispersion across all 5 regions (roadsides, hills, beaches, fields)
+    for (let k = 0; k < 120; k++) {
+      const gx = (rng() - 0.5) * 4300;
+      const gz = (rng() - 0.5) * 4300;
+      const sample = heightmap.sample(gx, gz);
+      if (sample.height < 2.2 || sample.isWater) continue;
+      const roll = rng();
+      if (roll < 0.65) {
+        const rarity = pickRarity(rng, false);
+        const pool = weaponsByRarity[rarity];
+        const w = pool[Math.floor(rng() * pool.length)] ?? WEAPON_CATALOG[0];
+        spawns.push({
+          id: `open_ground_wpn_${k}`,
+          kind: 'weapon',
+          itemId: w.id,
+          displayName: w.name,
+          categoryLabel: w.category,
+          rarity: w.rarity,
+          quantity: 1,
+          x: gx,
+          y: sample.height + 0.16,
+          z: gz,
+          poiId: null,
+          buildingId: null,
+          regionId: sample.dominantRegion,
+          floor: 1,
+          collected: false
+        });
+      } else {
+        spawns.push({
+          id: `open_ground_gloo_${k}`,
+          kind: 'gloo_wall',
+          itemId: 'gloo_wall_pack',
+          displayName: 'Smart Gloo Wall ×2',
+          categoryLabel: 'Tactical Cover',
+          rarity: 'Common',
+          quantity: 2,
+          x: gx,
+          y: sample.height + 0.16,
+          z: gz,
+          poiId: null,
+          buildingId: null,
+          regionId: sample.dominantRegion,
+          floor: 1,
+          collected: false
+        });
+      }
+    }
+
+    return spawns;
 }
 
 export function summarizeLootDistribution(spawns: WorldLootSpawn[]): LootDistributionSummary {
@@ -641,6 +764,10 @@ export class WorldLootManager {
   public pickupItem(spawn: WorldLootSpawn, inventory: InventoryManager): { ok: boolean; message: string } {
     if (spawn.collected) return { ok: false, message: 'Already collected.' };
 
+    if (spawn.kind === 'gloo_wall') {
+      spawn.collected = true;
+      return { ok: true, message: `Picked up ${spawn.displayName}` };
+    }
     if (spawn.kind === 'weapon') {
       const def = getWeaponById(spawn.itemId);
       if (!def) return { ok: false, message: 'Unknown weapon.' };

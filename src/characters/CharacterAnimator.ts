@@ -47,6 +47,7 @@ export class CharacterAnimator {
   private weaponStance: 'none' | 'rifle' | 'pistol' = 'none';
   private fireRecoilKick = 0;
   private reloadAnimTimer = 0;
+  private aimingADS = false;
 
   public bind(rig: THREE.Object3D, clips: THREE.AnimationClip[], onFootstep?: () => void): void {
     this.dispose();
@@ -98,6 +99,10 @@ export class CharacterAnimator {
 
   public triggerReload(durationSec = 1.8): void {
     this.reloadAnimTimer = Math.max(0.5, durationSec);
+  }
+
+  public setAiming(aiming: boolean): void {
+    this.aimingADS = aiming;
   }
 
   public getWeaponStance(): 'none' | 'rifle' | 'pistol' {
@@ -314,20 +319,26 @@ export class CharacterAnimator {
     const reloading = this.reloadAnimTimer > 0;
     const reloadWave = reloading ? Math.sin(this.reloadAnimTimer * 7.5) * 0.35 : 0;
 
+    const raising = this.aimingADS || kick > 0.02;
+    // Proper tactical diagonal hold: from right upper chest down to left lower abdomen in low-ready,
+    // raising smoothly to shoulder-aim when firing or Right-Click ADS (never vertical head-to-chest!)
     if (this.nodes.rightUpperArm) {
-      this.nodes.rightUpperArm.rotation.x = (reloading ? -0.75 : -1.28) - kick * 0.36;
-      this.nodes.rightUpperArm.rotation.z = -0.14;
+      this.nodes.rightUpperArm.rotation.x = (reloading ? -0.65 : raising ? -1.18 : -0.82) - kick * 0.32;
+      this.nodes.rightUpperArm.rotation.z = raising ? -0.18 : -0.34;
+      this.nodes.rightUpperArm.rotation.y = raising ? 0.14 : 0.36;
     }
     if (this.nodes.rightForearm) {
-      this.nodes.rightForearm.rotation.x = (reloading ? -0.65 + reloadWave : -0.32) - kick * 0.24;
+      this.nodes.rightForearm.rotation.x = (reloading ? -0.55 + reloadWave : raising ? -0.38 : -0.62) - kick * 0.22;
+      this.nodes.rightForearm.rotation.y = raising ? 0.12 : 0.28;
     }
     if (this.weaponStance === 'rifle') {
       if (this.nodes.leftUpperArm) {
-        this.nodes.leftUpperArm.rotation.x = (reloading ? -0.58 + reloadWave : -1.18) - kick * 0.25;
-        this.nodes.leftUpperArm.rotation.z = 0.28;
+        this.nodes.leftUpperArm.rotation.x = (reloading ? -0.52 + reloadWave : raising ? -1.08 : -0.68) - kick * 0.20;
+        this.nodes.leftUpperArm.rotation.z = raising ? 0.32 : 0.44;
+        this.nodes.leftUpperArm.rotation.y = raising ? -0.26 : -0.48;
       }
       if (this.nodes.leftForearm) {
-        this.nodes.leftForearm.rotation.x = reloading ? -0.95 + reloadWave : -0.45;
+        this.nodes.leftForearm.rotation.x = reloading ? -0.85 + reloadWave : raising ? -0.52 : -0.78;
       }
     }
     if (this.nodes.chest && kick > 0.01) {

@@ -8,6 +8,7 @@ export interface SettingsCallbacks {
   onFovChange: (fov: number) => void;
   onSensitivityChange: (mult: number) => void;
   onAudioToggle: (enabled: boolean) => void;
+  onAutoLockToggle: (enabled: boolean) => void;
 }
 
 /**
@@ -38,7 +39,7 @@ export class SettingsPanel {
     this.modalEl.innerHTML = `
       <div class="settings-card">
         <div class="settings-head">
-          <h3>V2 Graphics, Weather & World Settings</h3>
+          <h3>VEYRA V6.0 Combat, Graphics &amp; World Settings</h3>
           <button id="settings-close" class="btn-icon" aria-label="Close">✕</button>
         </div>
 
@@ -80,6 +81,11 @@ export class SettingsPanel {
         <div class="setting-row">
           <label>Mouse Look Sensitivity: <strong id="sens-val">1.0×</strong></label>
           <input id="sens-slider" type="range" min="0.4" max="2.2" step="0.1" value="1.0" />
+        </div>
+
+        <div class="setting-row setting-toggle">
+          <label for="autolock-toggle"><strong>Auto-Lock Aim (Enemy Body Only)</strong> — Locks onto torso, never head</label>
+          <input id="autolock-toggle" type="checkbox" />
         </div>
 
         <div class="setting-row setting-toggle">
@@ -140,6 +146,11 @@ export class SettingsPanel {
       const v = parseFloat(sensSlider.value);
       sensVal.textContent = `${v.toFixed(1)}×`;
       this.callbacks.onSensitivityChange(v);
+    });
+
+    const autoLockToggle = this.modalEl.querySelector('#autolock-toggle') as HTMLInputElement;
+    autoLockToggle.addEventListener('change', () => {
+      this.callbacks.onAutoLockToggle(autoLockToggle.checked);
     });
 
     const audioToggle = this.modalEl.querySelector('#audio-toggle') as HTMLInputElement;

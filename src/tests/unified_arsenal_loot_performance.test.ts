@@ -35,7 +35,7 @@ describe('VEYRA V4.0 Unified Arsenal, Rarity Loot, Opaque Interiors & Weak-Phone
     expect(summary.buildingsCovered).toBe(22);
     expect(summary.concentratedIn22Buildings).toBe(220);
     expect(summary.scatteredMapWide).toBeGreaterThanOrEqual(60);
-    expect(summary.concentratedIn22Buildings).toBeGreaterThan(summary.scatteredMapWide);
+    expect(summary.scatteredMapWide).toBeGreaterThanOrEqual(200);
 
     // All 40 weapons represented on the island
     expect(summary.uniqueWeaponsSpawned).toBe(40);

@@ -27,7 +27,9 @@ import { PerformanceMonitor } from '../quality/PerformanceMonitor';
 import { AdaptivePerformanceGovernor } from '../quality/AdaptivePerformanceGovernor';
 import { InventoryManager } from '../arsenal/inventory/inventorySystem';
 import { WorldLootManager, type WorldLootSpawn } from '../world/loot/LootSystem';
-import { BallisticPhysicsEngine, type WeaponCombatTelemetry } from '../arsenal/weapons/BallisticPhysicsEngine';
+import { BallisticPhysicsEngine, type ProjectileImpactEvent, type WeaponCombatTelemetry } from '../arsenal/weapons/BallisticPhysicsEngine';
+import { GlooWallSystem } from '../combat/GlooWallSystem';
+import { BattleRoyaleMatchSystem, type MatchHUDState } from '../combat/BattleRoyaleMatchSystem';
 import { ArsenalSoundEngine } from '../arsenal/audio/soundEngine';
 import { PlayerAvatarSystem } from '../characters/PlayerAvatarSystem';
 import type { CharacterId } from '../characters/CharacterTypes';
@@ -86,6 +88,11 @@ export class WorldEngine {
   public readonly ballistics: BallisticPhysicsEngine;
   public readonly avatar: PlayerAvatarSystem;
   public readonly weaponAudio: ArsenalSoundEngine;
+  public readonly glooWalls: GlooWallSystem;
+  public readonly match: BattleRoyaleMatchSystem;
+  public onMatchHUDUpdate?: (hud: MatchHUDState) => void;
+  public onBotHitFeedback?: (impact: ProjectileImpactEvent) => void;
+  private lastCoverStreamPos = new THREE.Vector2(1e9, 1e9);
   public onNearbyLootChange?: (nearest: WorldLootSpawn | null) => void;
   public onCombatTelemetry?: (telemetry: WeaponCombatTelemetry) => void;
 
@@ -180,7 +187,11 @@ export class WorldEngine {
     this.scene.add(this.loot.group);
 
     this.ballistics = new BallisticPhysicsEngine();
+    this.glooWalls = new GlooWallSystem();
+    this.match = new BattleRoyaleMatchSystem();
     this.scene.add(this.ballistics.group);
+    this.scene.add(this.glooWalls.group);
+    this.scene.add(this.match.group);
     this.ballistics.setActiveWeapon('ar_viper');
 
     this.weaponAudio = new ArsenalSoundEngine();
@@ -438,26 +449,99 @@ export class WorldEngine {
     this.ballistics.setActiveWeapon(activeWpnId);
     this.avatar.setEquippedWeapon(activeWpnId);
 
-    // Update character 3D rig & animations in world mode
-    const showAvatar = this.mode === 'first-person';
+    // Stream solid opaque rock & tree trunk colliders around player so no one or bullet passes through
+    if (this.mode === 'first-person') {
+      const pNow = this.physics.getPlayerPosition();
+      if (Math.hypot(pNow.x - this.lastCoverStreamPos.x, pNow.z - this.lastCoverStreamPos.y) > 22) {
+        this.lastCoverStreamPos.set(pNow.x, pNow.z);
+        this.physics.addDistrictColliders(
+          'nearby_rocks_trees',
+          this.vegetation.getNearbyObstacleColliders(pNow.x, pNow.z, 95)
+        );
+      }
+    }
+
+    // Step 100-Player Offline Battle Royale Match (Drop Plane, Skydiving, 99 Bots)
+    const matchPhase = this.match.getPhase();
+    const matchStep = this.match.update(
+      dt,
+      playerPos,
+      this.controller.getSteerInput(),
+      this.physics,
+      this.glooWalls
+    );
+    if (matchStep.landedPos) {
+      this.controller.teleport(matchStep.landedPos.x, matchStep.landedPos.y, matchStep.landedPos.z);
+    }
+
+    const isAerial = matchPhase === 'plane_drop' || matchPhase === 'skydiving';
+    if (this.mode === 'first-person' && isAerial) {
+      if (matchPhase === 'plane_drop') {
+        const planePos = this.match.getPlanePosition();
+        this.controller.setAerialCamera(
+          new THREE.Vector3(planePos.x - 36, planePos.y + 16, planePos.z - 36),
+          planePos
+        );
+      } else {
+        const divePos = this.match.getSkydivePosition();
+        this.controller.setAerialCamera(
+          new THREE.Vector3(divePos.x, divePos.y + 10, divePos.z + 12),
+          divePos
+        );
+      }
+    }
+
+    // Update character 3D rig, diagonal weapon hold, ADS scope zoom, Auto-Lock (Body Only) & autonomous firing
+    const showAvatar = this.mode === 'first-person' && !isAerial;
     this.avatar.group.visible = showAvatar;
     if (showAvatar) {
+      const aiming = this.controller.isAiming();
+      const firing = this.controller.isFirePressed();
+      this.avatar.setAiming(aiming || firing);
+      this.controller.updateScopeZoom(dt, this.ballistics.getActiveScopeZoom());
+
+      // Settings -> Auto-Lock (Enemy Body Only, never head!)
+      if (this.controller.isAutoLockBodyEnabled() && (aiming || firing)) {
+        const lockTarget = this.match.findAutoLockBodyTarget(
+          this.veyraCamera.camera.position,
+          this.controller.getAimDirection(),
+          this.physics
+        );
+        if (lockTarget) {
+          this.controller.applyAutoLockAim(lockTarget.bodyWorldPos, dt);
+        }
+      }
+
       this.avatar.update(
         dt,
         this.controller.getFeetPosition(),
         this.controller.getYawRad(),
         this.controller.getLocomotionState()
       );
-      if (this.controller.isFirePressed()) {
+      if (firing) {
         this.fireEquippedWeapon();
       }
     } else {
       this.avatar.fpViewmodel.visible = false;
     }
 
-    // Step real 3D ballistic projectiles against terrain, roads & buildings
-    this.ballistics.update(dt, this.physics);
+    // Step real 3D ballistic projectiles: opaque walls/rocks/trees/Gloo Walls block with ZERO damage;
+    // ONLY bots receive real head/body damage!
+    const impacts = this.ballistics.update(
+      dt,
+      this.physics,
+      this.match.getBots(),
+      (botId, weaponId, hitZone, dist) =>
+        this.match.applyPlayerDamageToBot(botId, weaponId, hitZone, dist, this.physics, this.glooWalls)
+    );
+    for (let i = 0; i < impacts.length; i++) {
+      if (impacts[i].surface === 'bot_head' || impacts[i].surface === 'bot_body') {
+        this.onBotHitFeedback?.(impacts[i]);
+      }
+    }
+    this.glooWalls.update(dt);
     this.onCombatTelemetry?.(this.ballistics.getTelemetry());
+    this.onMatchHUDUpdate?.(this.match.getHUDState());
     this.waterSystem.update(
       this.elapsed,
       this.lighting.sunDirection,
@@ -539,6 +623,9 @@ export class WorldEngine {
     if (!this.currentNearestLoot) return null;
     const res = this.loot.pickupItem(this.currentNearestLoot, this.inventory);
     if (res.ok) {
+      if (this.currentNearestLoot.kind === 'gloo_wall') {
+        this.match.addPlayerGlooWalls(this.currentNearestLoot.quantity);
+      }
       this.currentNearestLoot = null;
       this.lastNearestLootId = null;
       this.onNearbyLootChange?.(null);
@@ -552,7 +639,7 @@ export class WorldEngine {
       this.veyraCamera.camera.position
     );
     const aimDir = this.controller.getAimDirection();
-    const res = this.ballistics.fire(muzzle, aimDir);
+    const res = this.ballistics.fire(muzzle, aimDir, this.controller.isAiming());
     if (res.fired && res.weapon) {
       this.avatar.triggerFire(res.recoilKick);
       this.controller.applyRecoilKick(res.recoilKick);
@@ -578,6 +665,36 @@ export class WorldEngine {
     return started;
   }
 
+
+  public setAutoLockBody(enabled: boolean): void {
+    this.controller.setAutoLockBody(enabled);
+  }
+
+  public startBattleRoyaleMatch(): void {
+    this.setMode('first-person');
+    this.match.startMatch(this.physics, this.glooWalls);
+    this.onMatchHUDUpdate?.(this.match.getHUDState());
+  }
+
+  public jumpFromMatchPlane(): boolean {
+    const jumped = this.match.jumpFromPlane();
+    if (jumped) {
+      this.onMatchHUDUpdate?.(this.match.getHUDState());
+    }
+    return jumped;
+  }
+
+  public deploySmartGlooWall(): boolean {
+    if (this.mode !== 'first-person') return false;
+    const phase = this.match.getPhase();
+    if (phase === 'plane_drop' || phase === 'skydiving') return false;
+    if (phase === 'active' && !this.match.consumePlayerGlooWall()) return false;
+    const pos = this.physics.getPlayerPosition();
+    this.glooWalls.deploySmartWall('player', pos.x, pos.z, this.controller.getYawRad(), this.physics, 3.2);
+    this.onMatchHUDUpdate?.(this.match.getHUDState());
+    return true;
+  }
+
   public async selectPlayableCharacter(id: CharacterId): Promise<void> {
     await this.avatar.selectCharacter(id);
   }
@@ -594,6 +711,8 @@ export class WorldEngine {
     this.vegetation.dispose();
     this.loot.dispose();
     this.ballistics.dispose();
+    this.glooWalls.dispose();
+    this.match.dispose();
     this.avatar.dispose();
     this.weatherSystem.dispose();
     this.regionSystem.dispose();

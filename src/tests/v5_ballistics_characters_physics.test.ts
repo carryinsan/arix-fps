@@ -99,7 +99,7 @@ describe('VEYRA V5.0 — Unified Characters, Weapon Ballistics & Physics Hardeni
     expect(telAfterHit.activeProjectiles).toBe(0);
     expect(telAfterHit.lastImpact).not.toBeNull();
     expect(telAfterHit.lastImpact!.surface).toBe('structure');
-    expect(telAfterHit.lastImpact!.impactDamage).toBeGreaterThan(0);
+    expect(telAfterHit.lastImpact!.impactDamage).toBe(0);
 
     // Reload refills magazine
     expect(ballistics.startReload()).toBe(true);

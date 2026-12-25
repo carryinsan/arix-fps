@@ -29,12 +29,17 @@ export class ExplorerController {
   private jumpCooldown = 0;
   private sensitivity = 0.0021;
   private fireHeld = false;
+  private aimHeld = false;
+  private baseFov = 74;
+  private autoLockBody = false;
 
   private readonly keys = new Set<string>();
   private readonly onPointerLockChangeCb?: (locked: boolean) => void;
   public onCameraModeChange?: (mode: CameraMode) => void;
   public onReloadRequest?: () => void;
   public onUnstuck?: () => void;
+  public onGlooWallRequest?: () => void;
+  public onPlaneJumpRequest?: () => void;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -54,6 +59,7 @@ export class ExplorerController {
     window.addEventListener('mouseup', this.handleMouseUp);
     document.addEventListener('mousemove', this.handleMouseMove);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+    this.domElement.addEventListener('contextmenu', this.handleContextMenu);
   }
 
   public setActive(active: boolean): void {
@@ -61,6 +67,7 @@ export class ExplorerController {
     if (!active) {
       this.keys.clear();
       this.fireHeld = false;
+      this.aimHeld = false;
       this.exitPointerLock();
     }
   }
@@ -93,6 +100,65 @@ export class ExplorerController {
   public isFirePressed(): boolean {
     return this.active && (this.fireHeld || this.keys.has('KeyG'));
   }
+
+  public isAiming(): boolean {
+    return this.active && this.aimHeld;
+  }
+
+  public setBaseFov(fov: number): void {
+    this.baseFov = fov;
+  }
+
+  public setAutoLockBody(enabled: boolean): void {
+    this.autoLockBody = enabled;
+  }
+
+  public isAutoLockBodyEnabled(): boolean {
+    return this.autoLockBody;
+  }
+
+  /** Smoothly zooms camera FOV according to active weapon default scope (8x/4x/2x/1x) when Right-Click ADS is held. */
+  public updateScopeZoom(dt: number, scopeZoom: number): void {
+    const targetFov = this.aimHeld
+      ? Math.max(9, scopeZoom <= 1 ? this.baseFov * 0.82 : this.baseFov / scopeZoom)
+      : this.baseFov;
+    const next = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 14));
+    if (Math.abs(next - this.camera.fov) > 0.05) {
+      this.camera.fov = next;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  /** Smoothly locks aim onto an enemy bot's BODY center (never head) when Settings -> Auto-Lock is ON. */
+  public applyAutoLockAim(bodyWorldPos: THREE.Vector3, dt: number): void {
+    const dx = bodyWorldPos.x - this.camera.position.x;
+    const dy = bodyWorldPos.y - this.camera.position.y;
+    const dz = bodyWorldPos.z - this.camera.position.z;
+    const horiz = Math.max(0.01, Math.hypot(dx, dz));
+    const targetYaw = Math.atan2(-dx, -dz);
+    const targetPitch = Math.atan2(dy, horiz);
+
+    let dYaw = targetYaw - this.yaw;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+
+    const blend = Math.min(1, dt * 11);
+    this.yaw += dYaw * blend;
+    this.pitch = THREE.MathUtils.lerp(this.pitch, Math.max(-Math.PI * 0.44, Math.min(Math.PI * 0.44, targetPitch)), blend);
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+  }
+
+  public getSteerInput(): { forward: number; right: number; yaw: number } {
+    const forward = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+    const right = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+    return { forward, right, yaw: this.yaw };
+  }
+
+  public setAerialCamera(camPos: THREE.Vector3, lookAtPos: THREE.Vector3): void {
+    this.camera.position.copy(camPos);
+    this.camera.lookAt(lookAtPos);
+  }
+
 
   public applyRecoilKick(recoilStrength: number): void {
     this.pitch = Math.min(Math.PI * 0.45, this.pitch + recoilStrength * 0.032);
@@ -269,6 +335,10 @@ export class ExplorerController {
       this.crouching = !this.crouching;
     } else if (e.code === 'KeyR') {
       this.onReloadRequest?.();
+    } else if (e.code === 'KeyF') {
+      this.onGlooWallRequest?.();
+    } else if (e.code === 'Space') {
+      this.onPlaneJumpRequest?.();
     } else if (e.code === 'KeyU') {
       this.physics.unstuckPlayer();
       this.verticalVelocity = 0;
@@ -280,22 +350,34 @@ export class ExplorerController {
     this.keys.delete(e.code);
   };
 
+  private readonly handleContextMenu = (e: MouseEvent): void => {
+    if (this.active) e.preventDefault();
+  };
+
   private readonly handleMouseDown = (e: MouseEvent): void => {
-    if (!this.active || e.button !== 0) return;
-    if (this.pointerLocked) {
+    if (!this.active) return;
+    const onCanvas = this.pointerLocked || e.target === this.domElement || this.domElement.contains(e.target as Node);
+    if (!onCanvas) return;
+    if (e.button === 0) {
       this.fireHeld = true;
+    } else if (e.button === 2) {
+      e.preventDefault();
+      this.aimHeld = true;
     }
   };
 
   private readonly handleMouseUp = (e: MouseEvent): void => {
     if (e.button === 0) {
       this.fireHeld = false;
+    } else if (e.button === 2) {
+      this.aimHeld = false;
     }
   };
 
   private readonly handleBlur = (): void => {
     this.keys.clear();
     this.fireHeld = false;
+      this.aimHeld = false;
   };
 
   private readonly handleMouseMove = (e: MouseEvent): void => {
@@ -311,6 +393,7 @@ export class ExplorerController {
     if (!this.pointerLocked) {
       this.keys.clear();
       this.fireHeld = false;
+      this.aimHeld = false;
     }
     this.onPointerLockChangeCb?.(this.pointerLocked);
   };
@@ -323,5 +406,6 @@ export class ExplorerController {
     window.removeEventListener('mouseup', this.handleMouseUp);
     document.removeEventListener('mousemove', this.handleMouseMove);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    this.domElement.removeEventListener('contextmenu', this.handleContextMenu);
   }
 }

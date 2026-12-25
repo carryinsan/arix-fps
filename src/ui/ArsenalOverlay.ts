@@ -3,14 +3,21 @@ import { getWeaponById } from '../arsenal/weapons/catalog';
 import { RARITY_HEX, summarizeLootDistribution, type WorldLootSpawn } from '../world/loot/LootSystem';
 import { CHARACTER_REGISTRY } from '../characters/CharacterRegistry';
 import type { CharacterId } from '../characters/CharacterTypes';
-import { CATEGORY_BALLISTIC_PROFILES, type WeaponCombatTelemetry } from '../arsenal/weapons/BallisticPhysicsEngine';
+import {
+  CATEGORY_BALLISTIC_PROFILES,
+  type ProjectileImpactEvent,
+  type WeaponCombatTelemetry
+} from '../arsenal/weapons/BallisticPhysicsEngine';
+import type { MatchHUDState } from '../combat/BattleRoyaleMatchSystem';
 
 /**
- * Unified Tactical Combat, Character & Arsenal HUD Overlay (V5.0.0):
- * - Bottom-center pickup prompt when near any identifiable 3D weapon or gear pickup ([E] to pick up)
- * - Live Ballistic & Ammo Combat Bar (Active Weapon, Mag/Cap, Velocity, Last Hit, Fire/Reload/TPP-FPP/Unstuck)
- * - Toggleable [I] Tactical Arsenal & 8-Character Roster Drawer (switch character, swap weapons, heal, inspect loot)
- * - Touch-friendly buttons for mobile / weak-phone players!
+ * VEYRA V6.0.0 — Complete Battle Royale Tactical HUD, Scope Overlay, Leaderboard & Arsenal Drawer:
+ * - Compact Top-Right Alive / Kills counter + live kill feed
+ * - Right-Click ADS Scope Overlay (8x Sniper, 4x DMR, 2x AR, 1x SMG)
+ * - Drop Plane [Space] Jump Prompt & Skydiving Altitude Banner
+ * - Real Bot-Only Hitmarker / Damage Popup (Gold HEADSHOT vs White BODY; zero object damage)
+ * - Bottom Combat Bar: 200 HP, Smart Gloo Wall [F], Ammo, Scope, Fire, Reload [R], TPP/FPP [V], Unstuck [U]
+ * - Toggleable [Tab] Match Leaderboard & [I] 8-Character Roster + Arsenal Drawer
  */
 export class ArsenalOverlay {
   private readonly engine: WorldEngine;
@@ -18,16 +25,54 @@ export class ArsenalOverlay {
   private readonly barEl: HTMLDivElement;
   private readonly combatEl: HTMLDivElement;
   private readonly modalEl: HTMLDivElement;
+  private readonly leaderboardEl: HTMLDivElement;
+  private readonly topRightEl: HTMLDivElement;
+  private readonly planeBannerEl: HTMLDivElement;
+  private readonly scopeEl: HTMLDivElement;
+  private readonly hitPopupEl: HTMLDivElement;
   private readonly toastEl: HTMLDivElement;
+
   private drawerOpen = false;
+  private leaderboardOpen = false;
   private toastTimer = 0;
+  private hitPopupTimer = 0;
   private lastCombat: WeaponCombatTelemetry | null = null;
+  private lastMatch: MatchHUDState | null = null;
   private lastBarHash = '';
+  private lastTopRightHash = '';
+  private lastScopeHash = '';
 
   constructor(engine: WorldEngine) {
     this.engine = engine;
 
-    // 1. Nearby Pickup Prompt ([E])
+    // 1. Compact Top-Right Alive / Kills Counter + Kill Feed
+    this.topRightEl = document.createElement('div');
+    this.topRightEl.style.cssText =
+      'position:fixed;top:62px;right:14px;z-index:48;display:flex;flex-direction:column;align-items:flex-end;gap:5px;pointer-events:auto;';
+    document.body.appendChild(this.topRightEl);
+
+    // 2. Drop Plane / Skydiving Banner (top-center)
+    this.planeBannerEl = document.createElement('div');
+    this.planeBannerEl.style.cssText =
+      'position:fixed;top:118px;left:50%;transform:translateX(-50%);z-index:52;display:none;' +
+      'background:rgba(10,15,24,0.92);border:1px solid #f59e0b;border-radius:10px;padding:10px 18px;' +
+      'color:#f8fafc;font:700 13px/1.35 system-ui,sans-serif;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,0.5);';
+    document.body.appendChild(this.planeBannerEl);
+
+    // 3. Right-Click ADS Scope Reticle Overlay (8x / 4x / 2x / 1x)
+    this.scopeEl = document.createElement('div');
+    this.scopeEl.style.cssText =
+      'position:fixed;inset:0;z-index:42;display:none;pointer-events:none;align-items:center;justify-content:center;';
+    document.body.appendChild(this.scopeEl);
+
+    // 4. Bot-Only Real Hit Damage Popup (Gold HEADSHOT / White BODY)
+    this.hitPopupEl = document.createElement('div');
+    this.hitPopupEl.style.cssText =
+      'position:fixed;top:43%;left:53%;z-index:54;display:none;pointer-events:none;' +
+      'font:900 16px/1.2 system-ui,sans-serif;text-shadow:0 2px 8px rgba(0,0,0,0.95);';
+    document.body.appendChild(this.hitPopupEl);
+
+    // 5. Nearby Pickup Prompt ([E])
     this.promptEl = document.createElement('div');
     this.promptEl.style.cssText =
       'position:fixed;bottom:148px;left:50%;transform:translateX(-50%);z-index:45;display:none;' +
@@ -37,7 +82,7 @@ export class ArsenalOverlay {
     this.promptEl.addEventListener('click', () => this.tryPickup());
     document.body.appendChild(this.promptEl);
 
-    // 2. Live Ballistic & Combat Action Strip (bottom-left/center above main bar)
+    // 6. Live Combat Action Strip (200 HP, Smart Gloo Wall [F], Ammo, Fire/Reload/TPP-FPP/Unstuck)
     this.combatEl = document.createElement('div');
     this.combatEl.style.cssText =
       'position:fixed;bottom:68px;right:14px;z-index:44;display:flex;gap:8px;align-items:center;' +
@@ -45,7 +90,7 @@ export class ArsenalOverlay {
       'padding:7px 12px;color:#e2e8f0;font:600 12px/1.3 system-ui,sans-serif;backdrop-filter:blur(6px);';
     document.body.appendChild(this.combatEl);
 
-    // 3. Equipped Arsenal Compact Strip (bottom-right)
+    // 7. Equipped Arsenal Compact Strip (bottom-right)
     this.barEl = document.createElement('div');
     this.barEl.style.cssText =
       'position:fixed;bottom:14px;right:14px;z-index:44;display:flex;gap:8px;align-items:center;' +
@@ -53,15 +98,23 @@ export class ArsenalOverlay {
       'padding:8px 12px;color:#e2e8f0;font:500 12px/1.3 system-ui,sans-serif;backdrop-filter:blur(6px);';
     document.body.appendChild(this.barEl);
 
-    // 4. Pickup / Action Toast
+    // 8. Toast Notification
     this.toastEl = document.createElement('div');
     this.toastEl.style.cssText =
-      'position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:55;display:none;' +
+      'position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:58;display:none;' +
       'background:rgba(15,23,42,0.95);border:1px solid #38bdf8;border-radius:8px;' +
       'padding:7px 14px;color:#f8fafc;font:600 12.5px system-ui,sans-serif;';
     document.body.appendChild(this.toastEl);
 
-    // 5. Full Tactical Inventory, 8-Character Roster & Map Loot Drawer ([I])
+    // 9. Match Leaderboard Modal ([Tab])
+    this.leaderboardEl = document.createElement('div');
+    this.leaderboardEl.style.cssText =
+      'position:fixed;inset:64px 12% 48px 12%;z-index:62;display:none;overflow:auto;' +
+      'background:rgba(9,13,22,0.96);border:1px solid rgba(245,158,11,0.45);border-radius:14px;' +
+      'padding:18px;color:#f1f5f9;font:13px/1.45 system-ui,sans-serif;box-shadow:0 20px 50px rgba(0,0,0,0.7);';
+    document.body.appendChild(this.leaderboardEl);
+
+    // 10. Full Tactical Inventory, 8-Character Roster & Map Loot Drawer ([I])
     this.modalEl = document.createElement('div');
     this.modalEl.style.cssText =
       'position:fixed;inset:56px 24px 24px 24px;z-index:60;display:none;overflow:auto;' +
@@ -70,18 +123,23 @@ export class ArsenalOverlay {
     document.body.appendChild(this.modalEl);
 
     window.addEventListener('keydown', this.onKeyDown);
+    this.renderTopRight();
     this.renderCombatBar();
     this.renderBar();
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (e.code === 'KeyE' || e.code === 'KeyF') {
+    if (e.code === 'KeyE') {
       this.tryPickup();
     } else if (e.code === 'KeyI') {
       e.preventDefault();
       this.toggleDrawer();
-    } else if (e.code === 'Escape' && this.drawerOpen) {
-      this.setDrawerOpen(false);
+    } else if (e.code === 'Tab') {
+      e.preventDefault();
+      this.toggleLeaderboard();
+    } else if (e.code === 'Escape') {
+      if (this.drawerOpen) this.setDrawerOpen(false);
+      if (this.leaderboardOpen) this.setLeaderboardOpen(false);
     }
   };
 
@@ -91,7 +149,19 @@ export class ArsenalOverlay {
     window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => {
       this.toastEl.style.display = 'none';
-    }, 2400);
+    }, 2200);
+  }
+
+  public showBotHitPopup(impact: ProjectileImpactEvent): void {
+    if (impact.surface !== 'bot_head' && impact.surface !== 'bot_body') return;
+    const isHead = impact.surface === 'bot_head';
+    this.hitPopupEl.style.color = isHead ? '#fbbf24' : '#ffffff';
+    this.hitPopupEl.innerHTML = `${isHead ? 'HEADSHOT' : 'BODY'} -${impact.impactDamage}${impact.killed ? ' &bull; ELIMINATED!' : ''}`;
+    this.hitPopupEl.style.display = 'block';
+    window.clearTimeout(this.hitPopupTimer);
+    this.hitPopupTimer = window.setTimeout(() => {
+      this.hitPopupEl.style.display = 'none';
+    }, 850);
   }
 
   public tryPickup(): void {
@@ -99,6 +169,7 @@ export class ArsenalOverlay {
     if (res) {
       this.showToast(res.message);
       this.renderBar();
+      this.renderCombatBar();
       if (this.drawerOpen) this.renderDrawer();
     }
   }
@@ -111,8 +182,24 @@ export class ArsenalOverlay {
     this.drawerOpen = open;
     this.modalEl.style.display = open ? 'block' : 'none';
     if (open) {
+      this.setLeaderboardOpen(false);
       if (document.pointerLockElement) document.exitPointerLock();
       this.renderDrawer();
+    }
+  }
+
+  public toggleLeaderboard(): void {
+    this.setLeaderboardOpen(!this.leaderboardOpen);
+  }
+
+  public setLeaderboardOpen(open: boolean): void {
+    this.leaderboardOpen = open;
+    this.leaderboardEl.style.display = open ? 'block' : 'none';
+    if (open) {
+      this.drawerOpen = false;
+      this.modalEl.style.display = 'none';
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.renderLeaderboard();
     }
   }
 
@@ -127,32 +214,130 @@ export class ArsenalOverlay {
     this.promptEl.style.display = 'block';
   }
 
+  public updateMatchHUD(hud: MatchHUDState): void {
+    const prevPhase = this.lastMatch?.phase;
+    this.lastMatch = hud;
+
+    const topHash = `${hud.phase}|${hud.aliveCount}/${hud.totalPlayers}|${hud.playerKills}|${hud.killFeed[0]?.text ?? ''}`;
+    if (topHash !== this.lastTopRightHash) {
+      this.lastTopRightHash = topHash;
+      this.renderTopRight();
+    }
+
+    // Plane / Skydiving banner
+    if (hud.phase === 'plane_drop') {
+      this.planeBannerEl.style.display = 'block';
+      this.planeBannerEl.innerHTML = `
+        <div>✈ TRANSPORT PLANE — ${hud.aliveCount}/100 READY</div>
+        <div style="font-size:11.5px;color:#cbd5e1;margin:4px 0 8px;">Press <strong>[SPACE]</strong> or click below to jump to ANY location on the island!</div>
+        <button id="veyra-plane-jump-btn" style="background:#f59e0b;color:#0f172a;border:none;border-radius:6px;padding:6px 14px;font-weight:800;cursor:pointer;">JUMP NOW [SPACE]</button>
+      `;
+      this.planeBannerEl.querySelector('#veyra-plane-jump-btn')?.addEventListener('click', () => {
+        this.engine.jumpFromMatchPlane();
+      });
+    } else if (hud.phase === 'skydiving') {
+      this.planeBannerEl.style.display = 'block';
+      this.planeBannerEl.innerHTML = `
+        <div>${hud.parachuteOpen ? '🪂 PARACHUTE DEPLOYED' : '⬇ SKYDIVING'} — ALT ${hud.altitudeMeters}m</div>
+        <div style="font-size:11.5px;color:#cbd5e1;">Use <strong>WASD</strong> to steer toward any POI or open ground!</div>
+      `;
+    } else {
+      this.planeBannerEl.style.display = 'none';
+    }
+
+    // Automatically pop leaderboard on match end
+    if ((hud.phase === 'victory' || hud.phase === 'eliminated') && prevPhase !== hud.phase) {
+      this.setLeaderboardOpen(true);
+    }
+  }
+
   public updateCombatTelemetry(tel: WeaponCombatTelemetry): void {
     this.lastCombat = tel;
-    const hash = `${tel.weaponId}|${tel.magAmmo}/${tel.magCapacity}|${tel.reloading ? 1 : 0}|${tel.activeProjectiles}|${tel.lastImpact?.distanceMeters ?? ''}|${this.engine.controller.getCameraMode()}|${this.engine.avatar.getCharacterId()}`;
+    const aiming = this.engine.controller.isAiming();
+    const scopeHash = `${aiming ? 1 : 0}|${tel.scopeZoom}|${tel.category ?? ''}`;
+    if (scopeHash !== this.lastScopeHash) {
+      this.lastScopeHash = scopeHash;
+      this.renderScopeOverlay(aiming, tel.scopeZoom, tel.category ?? 'AR');
+    }
+
+    const m = this.lastMatch ?? this.engine.match.getHUDState();
+    const hash = `${tel.weaponId}|${tel.magAmmo}/${tel.magCapacity}|${tel.reloading ? 1 : 0}|${m.playerHp}/${m.playerMaxHp}|${m.playerGlooWalls}|${this.engine.controller.getCameraMode()}|${this.engine.avatar.getCharacterId()}`;
     if (hash !== this.lastBarHash) {
       this.lastBarHash = hash;
       this.renderCombatBar();
     }
   }
 
+  private renderScopeOverlay(aiming: boolean, zoom: number, category: string): void {
+    if (!aiming) {
+      this.scopeEl.style.display = 'none';
+      return;
+    }
+    this.scopeEl.style.display = 'flex';
+    const isMagnified = zoom >= 4;
+    this.scopeEl.style.background = isMagnified
+      ? 'radial-gradient(circle, transparent 34%, rgba(2,6,14,0.92) 36%)'
+      : 'radial-gradient(circle, transparent 48%, rgba(2,6,14,0.45) 75%)';
+    this.scopeEl.innerHTML = `
+      <div style="position:relative;width:${isMagnified ? '340px' : '160px'};height:${isMagnified ? '340px' : '160px'};border:${isMagnified ? '2px solid rgba(248,250,252,0.75)' : '1px solid rgba(56,189,248,0.65)'};border-radius:50%;display:flex;align-items:center;justify-content:center;">
+        <div style="position:absolute;width:100%;height:1px;background:rgba(248,250,252,0.55);"></div>
+        <div style="position:absolute;height:100%;width:1px;background:rgba(248,250,252,0.55);"></div>
+        <div style="width:6px;height:6px;border-radius:50%;background:#ef4444;box-shadow:0 0 6px #ef4444;"></div>
+        <div style="position:absolute;bottom:14px;background:rgba(15,23,42,0.85);color:#38bdf8;font:800 11px system-ui,sans-serif;padding:2px 7px;border-radius:4px;">${zoom}x ${category} SCOPE</div>
+      </div>
+    `;
+  }
+
+  private renderTopRight(): void {
+    const m = this.lastMatch ?? this.engine.match.getHUDState();
+    const feedHtml = m.killFeed
+      .slice(0, 3)
+      .map(
+        (ev) =>
+          `<div style="background:rgba(10,15,24,0.78);border-left:2px solid ${ev.headshot ? '#fbbf24' : '#38bdf8'};padding:3px 7px;border-radius:4px;font:600 10.5px system-ui,sans-serif;color:#e2e8f0;">${ev.text}</div>`
+      )
+      .join('');
+
+    this.topRightEl.innerHTML = `
+      <div style="display:flex;gap:6px;align-items:center;background:rgba(10,15,24,0.88);border:1px solid rgba(148,163,184,0.32);border-radius:8px;padding:5px 10px;font:700 11.5px system-ui,sans-serif;color:#f8fafc;">
+        <span style="color:#94a3b8;">ALIVE</span>
+        <span style="color:#38bdf8;font-size:13px;">${m.aliveCount}/${m.totalPlayers}</span>
+        <span style="color:rgba(148,163,184,0.35);">|</span>
+        <span style="color:#94a3b8;">KILLS</span>
+        <span style="color:#f59e0b;font-size:13px;">${m.playerKills}</span>
+        <button id="veyra-lb-chip" style="margin-left:4px;background:#1e293b;color:#e2e8f0;border:1px solid rgba(148,163,184,0.3);border-radius:5px;padding:2px 6px;font:700 10.5px system-ui,sans-serif;cursor:pointer;">Rank [Tab]</button>
+      </div>
+      ${feedHtml}
+    `;
+
+    this.topRightEl.querySelector('#veyra-lb-chip')?.addEventListener('click', () => this.toggleLeaderboard());
+  }
+
   public renderCombatBar(): void {
     const t = this.lastCombat ?? this.engine.ballistics.getTelemetry();
+    const m = this.lastMatch ?? this.engine.match.getHUDState();
     const persp = this.engine.controller.getCameraMode() === 'third-person' ? 'TPP' : 'FPP';
     const charId = this.engine.avatar.getCharacterId();
     const charName = CHARACTER_REGISTRY.find((c) => c.id === charId)?.name ?? charId.toUpperCase();
+    const hpPct = Math.max(0, Math.min(100, Math.round((m.playerHp / m.playerMaxHp) * 100)));
+    const hpColor = hpPct > 50 ? '#22c55e' : hpPct > 25 ? '#f59e0b' : '#ef4444';
     const ammoText = t.reloading
       ? '<span style="color:#f59e0b;">RELOADING...</span>'
       : `<span style="color:#38bdf8;font-size:14px;">${t.magAmmo}</span><span style="color:#64748b;">/${t.magCapacity}</span>`;
-    const hitBadge = t.lastImpact
-      ? `<span style="color:#fbbf24;font-size:11px;">HIT ${t.lastImpact.surface.toUpperCase()} ${t.lastImpact.distanceMeters}m (${t.lastImpact.impactDamage} dmg)</span>`
-      : `<span style="color:#94a3b8;font-size:11px;">${t.category ? CATEGORY_BALLISTIC_PROFILES[t.category].muzzleVelocityMps : 0} m/s</span>`;
+
+    const vel = t.category ? CATEGORY_BALLISTIC_PROFILES[t.category].muzzleVelocityMps : 0;
 
     this.combatEl.innerHTML = `
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <div style="min-width:82px;">
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;"><span>HP</span><strong style="color:${hpColor};">${m.playerHp}/${m.playerMaxHp}</strong></div>
+          <div style="height:6px;background:rgba(148,163,184,0.2);border-radius:4px;overflow:hidden;margin-top:2px;"><div style="width:${hpPct}%;height:100%;background:${hpColor};"></div></div>
+        </div>
+        <div style="width:1px;height:22px;background:rgba(148,163,184,0.25)"></div>
         <div><span style="color:#94a3b8;font-size:10px;">AGENT</span><div style="font-weight:800;color:#e2e8f0;">${charName}</div></div>
         <div style="width:1px;height:22px;background:rgba(148,163,184,0.25)"></div>
-        <div><span style="color:#94a3b8;font-size:10px;">AMMO (${t.category ?? 'NONE'})</span><div>${ammoText} ${hitBadge}</div></div>
+        <div><span style="color:#94a3b8;font-size:10px;">${t.category ?? 'NONE'} &bull; ${t.scopeZoom}x &bull; ${vel}m/s</span><div>${ammoText}</div></div>
+        <button id="veyra-gloo-btn" style="background:#0284c7;color:#fff;border:none;border-radius:6px;padding:6px 9px;font-weight:800;cursor:pointer;">Gloo [F] (${m.playerGlooWalls})</button>
         <button id="veyra-fire-btn" style="background:#dc2626;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-weight:800;cursor:pointer;">FIRE</button>
         <button id="veyra-reload-btn" style="background:#334155;color:#fff;border:none;border-radius:6px;padding:6px 8px;font-weight:700;cursor:pointer;">Reload [R]</button>
         <button id="veyra-cam-btn" style="background:#0f766e;color:#fff;border:none;border-radius:6px;padding:6px 8px;font-weight:700;cursor:pointer;">${persp} [V]</button>
@@ -160,6 +345,11 @@ export class ArsenalOverlay {
       </div>
     `;
 
+    this.combatEl.querySelector('#veyra-gloo-btn')?.addEventListener('click', () => {
+      const ok = this.engine.deploySmartGlooWall();
+      this.showToast(ok ? 'Smart Gloo Wall deployed directly in front!' : 'No Gloo Walls remaining — loot more on ground!');
+      this.renderCombatBar();
+    });
     this.combatEl.querySelector('#veyra-fire-btn')?.addEventListener('click', () => {
       this.engine.fireEquippedWeapon();
       this.renderCombatBar();
@@ -201,9 +391,71 @@ export class ArsenalOverlay {
     this.barEl.querySelector('#veyra-open-bag')?.addEventListener('click', () => this.toggleDrawer());
   }
 
+  private renderLeaderboard(): void {
+    const m = this.engine.match.getHUDState();
+    const rows = this.engine.match.getLeaderboard(25);
+    const title =
+      m.phase === 'victory'
+        ? '🏆 BOOYAH! MATCH VICTORY — LEADERBOARD'
+        : m.phase === 'eliminated'
+        ? '☠ ELIMINATED — MATCH LEADERBOARD'
+        : '📊 LIVE 100-PLAYER MATCH LEADERBOARD';
+
+    this.leaderboardEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <div>
+          <h2 style="margin:0;font-size:18px;color:#fbbf24;">${title}</h2>
+          <div style="font-size:12px;color:#94a3b8;">Alive: <strong>${m.aliveCount}/${m.totalPlayers}</strong> &bull; Your Kills: <strong>${m.playerKills}</strong> &bull; Headshots: <strong>${m.playerHeadshots}</strong> &bull; Damage: <strong>${m.playerDamage}</strong> &bull; Bots: 30 Advanced / 65 Normal-Adv / 5 Noob</div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button id="veyra-new-match-btn" style="background:#dc2626;color:#fff;border:none;border-radius:6px;padding:7px 12px;cursor:pointer;font-weight:800;">✈ Start New 100P Match</button>
+          <button id="veyra-close-lb" style="background:#334155;color:#fff;border:none;border-radius:6px;padding:7px 12px;cursor:pointer;font-weight:700;">Close [Tab]</button>
+        </div>
+      </div>
+      <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+        <thead>
+          <tr style="text-align:left;color:#94a3b8;border-bottom:1px solid rgba(148,163,184,0.25);">
+            <th style="padding:6px;">#</th>
+            <th style="padding:6px;">Combatant</th>
+            <th style="padding:6px;">Tier</th>
+            <th style="padding:6px;">Status</th>
+            <th style="padding:6px;text-align:right;">Kills</th>
+            <th style="padding:6px;text-align:right;">Headshots</th>
+            <th style="padding:6px;text-align:right;">Damage</th>
+            <th style="padding:6px;text-align:right;">HP</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows
+            .map(
+              (r) => `<tr style="background:${r.isPlayer ? 'rgba(37,99,235,0.28)' : 'transparent'};border-bottom:1px solid rgba(148,163,184,0.12);font-weight:${r.isPlayer ? '800' : '500'};">
+                <td style="padding:6px;">${r.rank}</td>
+                <td style="padding:6px;color:${r.isPlayer ? '#38bdf8' : '#f1f5f9'};">${r.name}</td>
+                <td style="padding:6px;color:#94a3b8;font-size:11px;">${r.tierLabel}</td>
+                <td style="padding:6px;color:${r.alive ? '#22c55e' : '#ef4444'};">${r.alive ? 'ALIVE' : 'ELIMINATED'}</td>
+                <td style="padding:6px;text-align:right;color:#fbbf24;">${r.kills}</td>
+                <td style="padding:6px;text-align:right;">${r.headshots}</td>
+                <td style="padding:6px;text-align:right;">${r.damageDealt}</td>
+                <td style="padding:6px;text-align:right;">${r.hp}/200</td>
+              </tr>`
+            )
+            .join('')}
+        </tbody>
+      </table>
+    `;
+
+    this.leaderboardEl.querySelector('#veyra-close-lb')?.addEventListener('click', () => this.setLeaderboardOpen(false));
+    this.leaderboardEl.querySelector('#veyra-new-match-btn')?.addEventListener('click', () => {
+      this.setLeaderboardOpen(false);
+      this.engine.startBattleRoyaleMatch();
+      this.showToast('100-Player Offline Match Started! Press [Space] to jump from the plane!');
+    });
+  }
+
   private renderDrawer(): void {
     const st = this.engine.inventory.getState();
     const cap = this.engine.inventory.getCapacityStatus();
+    const m = this.engine.match.getHUDState();
     const summary = summarizeLootDistribution(this.engine.loot.spawns);
     const collectedCount = this.engine.loot.spawns.filter((s) => s.collected).length;
     const activeCharId = this.engine.avatar.getCharacterId();
@@ -213,7 +465,7 @@ export class ArsenalOverlay {
       return `<div style="background:rgba(30,41,59,0.7);border:1px solid ${w ? RARITY_HEX[w.rarity] : 'rgba(148,163,184,0.2)'};border-radius:10px;padding:10px;">
         <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">${label}</div>
         <div style="font-size:15px;font-weight:800;color:${w ? RARITY_HEX[w.rarity] : '#64748b'};margin-top:2px;">${w ? w.name : 'None Equipped'}</div>
-        ${w ? `<div style="font-size:11px;color:#cbd5e1;margin-top:4px;">${w.category} &bull; ${w.rarity} &bull; DMG ${w.gameStats.damage} &bull; RNG ${w.gameStats.effectiveRange}m &bull; MAG ${w.gameStats.magazineCapacity}</div>` : '<div style="font-size:11px;color:#64748b;margin-top:4px;">Explore the 22 buildings or island caches to loot weapons.</div>'}
+        ${w ? `<div style="font-size:11px;color:#cbd5e1;margin-top:4px;">${w.category} &bull; ${w.rarity} &bull; DMG ${w.gameStats.damage} &bull; RNG ${w.gameStats.effectiveRange}m &bull; MAG ${w.gameStats.magazineCapacity}</div>` : '<div style="font-size:11px;color:#64748b;margin-top:4px;">Loot weapons on the ground across the map or in the 22 main areas.</div>'}
       </div>`;
     };
 
@@ -231,8 +483,8 @@ export class ArsenalOverlay {
     this.modalEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
         <div>
-          <h2 style="margin:0;font-size:18px;">VEYRA V5.0 — Unified Character Roster, Arsenal &amp; Ballistics</h2>
-          <div style="font-size:12px;color:#94a3b8;">HP ${st.vitals.health}/100 &bull; Pack ${cap.usedUnits}/${cap.maxUnits} units (${cap.totalWeightKg.toFixed(1)} kg) &bull; Collected ${collectedCount}/${summary.totalSpawns} world pickups &bull; Controls: Click/G Fire &bull; R Reload &bull; V TPP/FPP &bull; C Crouch &bull; U Unstuck</div>
+          <h2 style="margin:0;font-size:18px;">VEYRA V6.0 — Battle Royale Roster, Arsenal &amp; Ground Loot</h2>
+          <div style="font-size:12px;color:#94a3b8;">HP ${m.playerHp}/200 &bull; Gloo Walls: ${m.playerGlooWalls} &bull; Pack ${cap.usedUnits}/${cap.maxUnits} &bull; Pickups ${collectedCount}/${summary.totalSpawns} &bull; LMB Fire &bull; RMB Scope &bull; F Gloo Wall &bull; R Reload &bull; V TPP/FPP &bull; Tab Leaderboard</div>
         </div>
         <div style="display:flex;gap:8px;">
           <button id="veyra-swap-wpn" style="background:#334155;color:#fff;border:none;border-radius:6px;padding:7px 12px;cursor:pointer;">Swap Primary/Secondary</button>
@@ -258,7 +510,7 @@ export class ArsenalOverlay {
           <div style="font-weight:700;margin-bottom:8px;">Backpack Contents (${st.packItems.length} stacks)</div>
           ${
             st.packItems.length === 0
-              ? '<div style="color:#64748b;">Backpack empty. Walk up to loot items and press [E].</div>'
+              ? '<div style="color:#64748b;">Backpack empty. Walk up to loot items on the ground or in buildings and press [E].</div>'
               : st.packItems
                   .map(
                     (it) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(148,163,184,0.12);">
@@ -273,10 +525,10 @@ export class ArsenalOverlay {
           }
         </div>
         <div style="background:rgba(15,23,42,0.75);border:1px solid rgba(148,163,184,0.2);border-radius:10px;padding:12px;">
-          <div style="font-weight:700;margin-bottom:8px;">Island Rarity Distribution (${summary.weaponSpawnsTotal} Weapons / ${summary.totalSpawns} Total)</div>
+          <div style="font-weight:700;margin-bottom:8px;">Island Ground &amp; Building Loot (${summary.weaponSpawnsTotal} Weapons / ${summary.totalSpawns} Total)</div>
           <div style="font-size:12px;color:#cbd5e1;margin-bottom:8px;">
-            Concentrated in <strong>${summary.buildingsCovered} Main Enterable Buildings</strong>: ${summary.concentratedIn22Buildings} spawns<br/>
-            Scattered Map-Wide (5 Regions): ${summary.scatteredMapWide} spawns &bull; Unique Weapons Present: <strong>${summary.uniqueWeaponsSpawned}/40</strong>
+            Concentrated in <strong>${summary.buildingsCovered} Main Buildings</strong>: ${summary.concentratedIn22Buildings} spawns<br/>
+            Ground-Level Main Areas &amp; Map-Wide: ${summary.scatteredMapWide} spawns &bull; Unique Weapons: <strong>${summary.uniqueWeaponsSpawned}/40</strong>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             ${(['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'] as const)
@@ -309,8 +561,10 @@ export class ArsenalOverlay {
     this.modalEl.querySelectorAll<HTMLButtonElement>('[data-heal]').forEach((b) =>
       b.addEventListener('click', () => {
         const res = this.engine.inventory.useMedical(b.dataset.heal!);
-        this.showToast(res.ok ? 'Used medical item' : (res.reason ?? 'Cannot use'));
+        if (res.ok) this.engine.match.healPlayer(55);
+        this.showToast(res.ok ? 'Healed (+HP toward 200 Max)' : (res.reason ?? 'Cannot use'));
         this.renderBar();
+        this.renderCombatBar();
         this.renderDrawer();
       })
     );
@@ -329,6 +583,11 @@ export class ArsenalOverlay {
     this.combatEl.remove();
     this.barEl.remove();
     this.modalEl.remove();
+    this.leaderboardEl.remove();
+    this.topRightEl.remove();
+    this.planeBannerEl.remove();
+    this.scopeEl.remove();
+    this.hitPopupEl.remove();
     this.toastEl.remove();
   }
 }

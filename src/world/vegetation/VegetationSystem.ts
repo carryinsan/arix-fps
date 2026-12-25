@@ -9,6 +9,7 @@ import { POI_DATA } from '../locations/poi.data';
 import { distanceToPolyline, type VeyraHeightmap } from '../terrain/Heightmap';
 import { SeededNoise } from '../terrain/Noise';
 import { FoliageWind } from './FoliageWind';
+import type { ColliderBox } from '../buildings/ModularKits';
 
 interface TreePlacement {
   x: number;
@@ -90,6 +91,8 @@ export class VegetationSystem {
   public readonly group: THREE.Group;
   private readonly heightmap: VeyraHeightmap;
   private meshes: THREE.InstancedMesh[] = [];
+  private obstacleBoxes: ColliderBox[] = [];
+  private obstacleGrid = new Map<string, ColliderBox[]>();
   private readonly wind = new FoliageWind();
 
   constructor(heightmap: VeyraHeightmap, quality: QualitySettings) {
@@ -110,6 +113,8 @@ export class VegetationSystem {
       }
     }
     this.meshes = [];
+    this.obstacleBoxes = [];
+    this.obstacleGrid.clear();
 
     const pines: TreePlacement[] = [];
     const broadleaf: TreePlacement[] = [];
@@ -223,7 +228,10 @@ export class VegetationSystem {
         color: 0x766e66,
         roughness: 0.94,
         metalness: 0.04,
-        flatShading: true
+        flatShading: true,
+        transparent: false,
+        opacity: 1.0,
+        depthWrite: true
       });
       const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, rocks.length);
       rockMesh.castShadow = quality.shadowsEnabled;
@@ -236,6 +244,17 @@ export class VegetationSystem {
         dummy.scale.set(r.scale * 1.2, r.scale * 0.72, r.scale);
         dummy.updateMatrix();
         rockMesh.setMatrixAt(i, dummy.matrix);
+      }
+      for (let i = 0; i < rocks.length; i++) {
+        const r = rocks[i];
+        this.registerObstacleBox({
+          cx: r.x,
+          cy: r.y + 0.9 * r.scale,
+          cz: r.z,
+          hx: 1.85 * r.scale,
+          hy: 1.45 * r.scale,
+          hz: 1.65 * r.scale
+        });
       }
       rockMesh.instanceMatrix.needsUpdate = true;
       this.group.add(rockMesh);
@@ -261,13 +280,19 @@ export class VegetationSystem {
     const trunkMat = new THREE.MeshStandardMaterial({
       color: trunkColor,
       roughness: 0.92,
-      metalness: 0.02
+      metalness: 0.02,
+      transparent: false,
+      opacity: 1.0,
+      depthWrite: true
     });
     const canopyMat = new THREE.MeshStandardMaterial({
       color: canopyColor,
       roughness: 0.84,
       metalness: 0.03,
-      flatShading: true
+      flatShading: true,
+      transparent: false,
+      opacity: 1.0,
+      depthWrite: true
     });
     this.wind.applyToMaterial(canopyMat, 0.28);
 
@@ -300,12 +325,63 @@ export class VegetationSystem {
       canopyMesh.setColorAt(i, tint);
     }
 
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      this.registerObstacleBox({
+        cx: it.x,
+        cy: it.y + 2.8 * it.scale,
+        cz: it.z,
+        hx: 0.56 * it.scale,
+        hy: 2.9 * it.scale,
+        hz: 0.56 * it.scale
+      });
+    }
     trunkMesh.instanceMatrix.needsUpdate = true;
     canopyMesh.instanceMatrix.needsUpdate = true;
     if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
 
     this.group.add(trunkMesh, canopyMesh);
     this.meshes.push(trunkMesh, canopyMesh);
+  }
+
+
+  private registerObstacleBox(box: ColliderBox): void {
+    this.obstacleBoxes.push(box);
+    const gx = Math.floor(box.cx / 80);
+    const gz = Math.floor(box.cz / 80);
+    const key = `${gx},${gz}`;
+    let cell = this.obstacleGrid.get(key);
+    if (!cell) {
+      cell = [];
+      this.obstacleGrid.set(key, cell);
+    }
+    cell.push(box);
+  }
+
+  /** Returns solid opaque rock & tree trunk colliders within radius of (x, z) so no one or bullet passes through. */
+  public getNearbyObstacleColliders(x: number, z: number, radius = 95): ColliderBox[] {
+    const out: ColliderBox[] = [];
+    const rCells = Math.ceil(radius / 80);
+    const cx = Math.floor(x / 80);
+    const cz = Math.floor(z / 80);
+    const rSq = radius * radius;
+    for (let dx = -rCells; dx <= rCells; dx++) {
+      for (let dz = -rCells; dz <= rCells; dz++) {
+        const cell = this.obstacleGrid.get(`${cx + dx},${cz + dz}`);
+        if (!cell) continue;
+        for (let i = 0; i < cell.length; i++) {
+          const b = cell[i];
+          const ddx = b.cx - x;
+          const ddz = b.cz - z;
+          if (ddx * ddx + ddz * ddz <= rSq) out.push(b);
+        }
+      }
+    }
+    return out;
+  }
+
+  public getAllObstacleColliders(): readonly ColliderBox[] {
+    return this.obstacleBoxes;
   }
 
   public update(elapsedSeconds: number, windStrength = 1.0): void {
@@ -323,5 +399,7 @@ export class VegetationSystem {
       }
     }
     this.meshes = [];
+    this.obstacleBoxes = [];
+    this.obstacleGrid.clear();
   }
 }

@@ -33,7 +33,7 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = label;
   };
 
-  setProgress(8, 'Constructing 5 × 5 km VEYRA V5.0 Complete Unified World (Island + Characters + Ballistics)...');
+  setProgress(8, 'Constructing 5 × 5 km VEYRA V6.0 100-Player Offline Battle Royale...');
 
   let hud: ExplorerHUD | null = null;
 
@@ -45,6 +45,8 @@ async function bootstrap(): Promise<void> {
   const arsenalOverlay = new ArsenalOverlay(engine);
   engine.onNearbyLootChange = (nearest) => arsenalOverlay.updateNearbyPrompt(nearest);
   engine.onCombatTelemetry = (tel) => arsenalOverlay.updateCombatTelemetry(tel);
+  engine.onMatchHUDUpdate = (hudState) => arsenalOverlay.updateMatchHUD(hudState);
+  engine.onBotHitFeedback = (impact) => arsenalOverlay.showBotHitPopup(impact);
   const baseMapCanvas = renderTopographicBaseCanvas(engine.heightmap, 640);
 
   let selectedPoi: POIDefinition = POI_DATA[8]; // Meridian City showcase default
@@ -187,7 +189,8 @@ async function bootstrap(): Promise<void> {
     onTimeOfDayChange: (hours) => engine.setTimeOfDay(hours),
     onFovChange: (fov) => engine.setFov(fov),
     onSensitivityChange: (mult) => engine.controller.setSensitivity(mult),
-    onAudioToggle: (enabled) => engine.setAmbientAudio(enabled)
+    onAudioToggle: (enabled) => engine.setAmbientAudio(enabled),
+    onAutoLockToggle: (enabled) => engine.setAutoLockBody(enabled)
   });
 
   btnModeOverview.addEventListener('click', () => switchToMode('overview'));
@@ -195,6 +198,12 @@ async function bootstrap(): Promise<void> {
     engine.inspectPOIIn3D(selectedPoi);
     switchToMode('inspect-3d');
   });
+  document.getElementById('btn-play-match')?.addEventListener('click', () => {
+    switchToMode('first-person');
+    engine.startBattleRoyaleMatch();
+    arsenalOverlay.showToast('100P Offline Match Launched! Press [SPACE] to jump from the plane!');
+  });
+
   btnModeFp.addEventListener('click', () => {
     if (engine.getMode() !== 'first-person') {
       enterPoiIn3D(selectedPoi);

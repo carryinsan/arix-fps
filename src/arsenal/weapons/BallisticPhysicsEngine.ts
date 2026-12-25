@@ -15,89 +15,147 @@ export interface CategoryBallisticProfile {
   tracerColor: number;
 }
 
+/** Default ADS scope zoom per weapon category (Sniper 8x, DMR/Marksman 4x, AR 2x, SMG 1x). */
+export const DEFAULT_CATEGORY_SCOPE_ZOOM: Record<WeaponCategory, number> = {
+  Sniper: 8,
+  DMR: 4,
+  AR: 2,
+  LMG: 2,
+  SMG: 1,
+  Shotgun: 1,
+  Pistol: 1,
+  Special: 1
+};
+
 /** Real-world-inspired projectile physics parameters per weapon category. */
 export const CATEGORY_BALLISTIC_PROFILES: Record<WeaponCategory, CategoryBallisticProfile> = {
   Sniper: {
-    muzzleVelocityMps: 820,
+    muzzleVelocityMps: 880,
     pellets: 1,
-    baseSpreadRad: 0.0008,
-    airDrag: 0.00018,
+    baseSpreadRad: 0.0006,
+    airDrag: 0.00016,
     gravityScale: 1.0,
-    maxLifetimeSec: 3.5,
-    tracerLength: 3.2,
+    maxLifetimeSec: 3.8,
+    tracerLength: 3.4,
     tracerColor: 0xffe082
   },
   DMR: {
-    muzzleVelocityMps: 710,
+    muzzleVelocityMps: 740,
     pellets: 1,
-    baseSpreadRad: 0.0018,
-    airDrag: 0.00024,
+    baseSpreadRad: 0.0016,
+    airDrag: 0.00022,
     gravityScale: 1.0,
-    maxLifetimeSec: 3.0,
-    tracerLength: 2.6,
+    maxLifetimeSec: 3.2,
+    tracerLength: 2.7,
     tracerColor: 0xffd54f
   },
   AR: {
-    muzzleVelocityMps: 620,
+    muzzleVelocityMps: 640,
     pellets: 1,
-    baseSpreadRad: 0.0045,
-    airDrag: 0.00032,
+    baseSpreadRad: 0.0042,
+    airDrag: 0.00030,
     gravityScale: 1.0,
-    maxLifetimeSec: 2.6,
-    tracerLength: 2.0,
+    maxLifetimeSec: 2.8,
+    tracerLength: 2.1,
     tracerColor: 0xffca28
   },
   LMG: {
-    muzzleVelocityMps: 590,
+    muzzleVelocityMps: 605,
     pellets: 1,
-    baseSpreadRad: 0.0068,
-    airDrag: 0.00036,
+    baseSpreadRad: 0.0064,
+    airDrag: 0.00034,
     gravityScale: 1.05,
-    maxLifetimeSec: 2.5,
-    tracerLength: 2.1,
+    maxLifetimeSec: 2.6,
+    tracerLength: 2.2,
     tracerColor: 0xffb300
   },
   SMG: {
-    muzzleVelocityMps: 390,
+    muzzleVelocityMps: 405,
     pellets: 1,
-    baseSpreadRad: 0.0085,
-    airDrag: 0.00055,
+    baseSpreadRad: 0.0080,
+    airDrag: 0.00052,
     gravityScale: 1.15,
-    maxLifetimeSec: 1.8,
-    tracerLength: 1.3,
+    maxLifetimeSec: 1.9,
+    tracerLength: 1.35,
     tracerColor: 0xfff176
   },
   Shotgun: {
-    muzzleVelocityMps: 360,
+    muzzleVelocityMps: 370,
     pellets: 8,
-    baseSpreadRad: 0.042,
-    airDrag: 0.00095,
+    baseSpreadRad: 0.038,
+    airDrag: 0.00090,
     gravityScale: 1.25,
-    maxLifetimeSec: 0.9,
+    maxLifetimeSec: 0.95,
     tracerLength: 0.95,
     tracerColor: 0xffa726
   },
   Pistol: {
-    muzzleVelocityMps: 340,
+    muzzleVelocityMps: 350,
     pellets: 1,
-    baseSpreadRad: 0.0072,
-    airDrag: 0.00062,
+    baseSpreadRad: 0.0068,
+    airDrag: 0.00060,
     gravityScale: 1.2,
-    maxLifetimeSec: 1.5,
+    maxLifetimeSec: 1.6,
     tracerLength: 1.1,
     tracerColor: 0xfff59d
   },
   Special: {
-    muzzleVelocityMps: 145,
+    muzzleVelocityMps: 155,
     pellets: 1,
-    baseSpreadRad: 0.010,
-    airDrag: 0.00045,
-    gravityScale: 2.2,
+    baseSpreadRad: 0.0095,
+    airDrag: 0.00042,
+    gravityScale: 2.1,
     maxLifetimeSec: 4.0,
     tracerLength: 1.6,
     tracerColor: 0xff7043
   }
 };
+
+/**
+ * Deterministic, never-fake weapon damage calculation for bots/players ONLY:
+ * - Headshots ALWAYS deal strictly higher damage than body shots at every distance for all 40 weapons.
+ * - Body shots scale realistically with weapon base damage and distance falloff without ever matching/exceeding headshots.
+ */
+export function computeRealWeaponDamage(
+  weapon: WeaponDefinition,
+  hitZone: 'head' | 'body',
+  distanceMeters: number
+): number {
+  const effRange = Math.max(15, weapon.gameStats.effectiveRange);
+  const falloff =
+    distanceMeters <= effRange
+      ? 1.0
+      : Math.max(0.55, 1.0 - (distanceMeters - effRange) / (effRange * 1.6));
+
+  // For shotguns (8 pellets), per-pellet body damage stays balanced while total blast is lethal up close
+  const perProjectileScale = weapon.category === 'Shotgun' ? 0.24 : 1.0;
+  const bodyDamage = Math.max(8, Math.round(weapon.gameStats.damage * perProjectileScale * falloff));
+
+  if (hitZone === 'body') {
+    return bodyDamage;
+  }
+
+  const headMult =
+    weapon.category === 'Sniper'
+      ? 2.25
+      : weapon.category === 'DMR'
+      ? 2.0
+      : weapon.category === 'Shotgun'
+      ? 1.85
+      : 1.75;
+
+  // Strict mathematical invariant: headshot ALWAYS strictly exceeds bodyshot
+  return Math.max(bodyDamage + 12, Math.round(bodyDamage * headMult));
+}
+
+export interface BotHitTarget {
+  id: string;
+  name: string;
+  alive: boolean;
+  x: number;
+  y: number;
+  z: number;
+}
 
 export interface ActiveProjectile {
   id: number;
@@ -120,15 +178,20 @@ export interface ProjectileImpactEvent {
   weaponId: string;
   category: WeaponCategory;
   position: { x: number; y: number; z: number };
-  surface: 'ground' | 'structure';
+  surface: 'ground' | 'structure' | 'bot_body' | 'bot_head';
   distanceMeters: number;
+  /** Strictly 0 for ground/walls/rocks/trees/Gloo Walls; real damage ONLY on bot_body / bot_head! */
   impactDamage: number;
+  targetBotId?: string;
+  targetBotName?: string;
+  killed?: boolean;
 }
 
 export interface WeaponCombatTelemetry {
   weaponId: string | null;
   weaponName: string;
   category: WeaponCategory | null;
+  scopeZoom: number;
   magAmmo: number;
   magCapacity: number;
   reloading: boolean;
@@ -181,11 +244,12 @@ function segmentIntersectsAABB(
 }
 
 /**
- * Real-Time Ballistic Projectile Physics Engine:
+ * Real-Time Ballistic Projectile Physics Engine (V6.0.0):
  * - Simulates flying bullets/pellets/launchers using weapon-specific muzzle velocity,
- *   gravity drop, aerodynamic drag, spread, and distance damage falloff.
- * - Swept continuous collision against hard roads, terrain heightmap, and all active building colliders.
- * - Tracks live magazine ammo, cyclic fire rate (RPM), and reload timers per equipped weapon.
+ *   gravity drop, aerodynamic drag, spread, and real bot-only damage calculation.
+ * - Swept continuous collision against opaque walls, rocks, trees, Gloo Walls, hard floor,
+ *   AND live bot head/body hitboxes — objects block bullets cleanly with ZERO damage!
+ * - Headshots ALWAYS deal strictly greater damage than body shots.
  */
 export class BallisticPhysicsEngine {
   public readonly group = new THREE.Group();
@@ -201,7 +265,7 @@ export class BallisticPhysicsEngine {
   private nextProjId = 1;
   private lastImpact: ProjectileImpactEvent | null = null;
 
-  private readonly tracerGeo = new THREE.BoxGeometry(0.035, 0.035, 1.0);
+  private readonly tracerGeo = new THREE.BoxGeometry(0.036, 0.036, 1.0);
   private readonly puffGeo = new THREE.SphereGeometry(0.18, 6, 6);
   private readonly puffMat = new THREE.MeshBasicMaterial({
     color: 0xfde68a,
@@ -231,6 +295,12 @@ export class BallisticPhysicsEngine {
     }
   }
 
+  public getActiveScopeZoom(): number {
+    if (!this.activeWeaponId) return 1;
+    const def = getWeaponById(this.activeWeaponId);
+    return def ? DEFAULT_CATEGORY_SCOPE_ZOOM[def.category] : 1;
+  }
+
   public startReload(): boolean {
     if (!this.activeWeaponId || this.reloadRemainingSec > 0) return false;
     const def = getWeaponById(this.activeWeaponId);
@@ -251,11 +321,12 @@ export class BallisticPhysicsEngine {
 
   /**
    * Fires the currently equipped weapon from muzzleOrigin along aimDir, spawning real ballistic
-   * projectiles according to weapon type & stats. Returns recoil intensity & pellets fired.
+   * projectiles according to weapon type & stats. Holding fire continuously calls this at exact RPM.
    */
   public fire(
     muzzleOrigin: THREE.Vector3,
-    aimDir: THREE.Vector3
+    aimDir: THREE.Vector3,
+    isAimingADS = false
   ): { fired: boolean; recoilKick: number; pelletsSpawned: number; weapon: WeaponDefinition | null; needsReload: boolean } {
     if (!this.activeWeaponId) {
       return { fired: false, recoilKick: 0, pelletsSpawned: 0, weapon: null, needsReload: false };
@@ -285,8 +356,9 @@ export class BallisticPhysicsEngine {
     right.normalize();
     const up = new THREE.Vector3().crossVectors(right, dirNorm).normalize();
 
-    const accuracyFactor = 1.4 - (def.gameStats.accuracy / 100) * 0.85;
-    const spreadRad = profile.baseSpreadRad * accuracyFactor;
+    const accuracyFactor = 1.35 - (def.gameStats.accuracy / 100) * 0.85;
+    const adsTighten = isAimingADS ? 0.35 : 1.0;
+    const spreadRad = profile.baseSpreadRad * accuracyFactor * adsTighten;
 
     for (let p = 0; p < profile.pellets; p++) {
       const rx = (Math.random() - 0.5) * 2 * spreadRad;
@@ -312,41 +384,33 @@ export class BallisticPhysicsEngine {
         pos: muzzleOrigin.clone(),
         prevPos: muzzleOrigin.clone(),
         vel,
-        gravityDrop: def.gameStats.gravityDrop * profile.gravityScale,
+        gravityDrop: 9.81 * profile.gravityScale,
         airDrag: profile.airDrag,
         distanceTraveled: 0,
         ageSec: 0,
         maxLifetimeSec: profile.maxLifetimeSec,
-        baseDamage: def.gameStats.damage / profile.pellets,
+        baseDamage: def.gameStats.damage,
         effectiveRange: def.gameStats.effectiveRange,
         mesh
       });
     }
 
-    // Muzzle flash burst
     this.muzzleFlashMesh.position.copy(muzzleOrigin);
     this.muzzleFlashMesh.visible = true;
     this.muzzleFlashTimer = 0.045;
 
-    const recoilKick = Math.min(1.0, Math.max(0.12, def.gameStats.recoil / 100));
-    return {
-      fired: true,
-      recoilKick,
-      pelletsSpawned: profile.pellets,
-      weapon: def,
-      needsReload: curAmmo - 1 <= 0
-    };
+    const recoilKick = Math.min(1.0, Math.max(0.16, (def.gameStats.recoil / 100) * (isAimingADS ? 0.72 : 1.0)));
+    return { fired: true, recoilKick, pelletsSpawned: profile.pellets, weapon: def, needsReload: false };
   }
 
-  private spawnImpactPuff(pos: THREE.Vector3, isExplosive: boolean): void {
-    const mesh = new THREE.Mesh(this.puffGeo, this.puffMat);
-    mesh.position.copy(pos);
-    mesh.scale.setScalar(isExplosive ? 4.2 : 1.0);
-    this.group.add(mesh);
-    this.puffs.push({ mesh, age: 0, maxAge: isExplosive ? 0.55 : 0.28 });
-  }
+  public update(
+    dt: number,
+    physics: PhysicsWorld,
+    bots?: readonly BotHitTarget[],
+    onBotHit?: (botId: string, weaponId: string, hitZone: 'head' | 'body', distanceMeters: number) => { killed: boolean; damage: number; botName: string }
+  ): ProjectileImpactEvent[] {
+    const impacts: ProjectileImpactEvent[] = [];
 
-  public update(dt: number, physics: PhysicsWorld): ProjectileImpactEvent[] {
     if (this.fireCooldownSec > 0) {
       this.fireCooldownSec = Math.max(0, this.fireCooldownSec - dt);
     }
@@ -361,80 +425,147 @@ export class BallisticPhysicsEngine {
 
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
-      if (this.muzzleFlashTimer === 0) this.muzzleFlashMesh.visible = false;
+      if (this.muzzleFlashTimer === 0) {
+        this.muzzleFlashMesh.visible = false;
+      }
     }
 
-    const impacts: ProjectileImpactEvent[] = [];
-    const colliders = this.projectiles.length > 0 ? physics.getAllStaticColliders() : [];
+    const colliders = physics.getAllStaticColliders();
 
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.ageSec += dt;
+      if (pr.ageSec >= pr.maxLifetimeSec) {
+        this.removeProjectileAt(i);
+        continue;
+      }
+
       pr.prevPos.copy(pr.pos);
 
       // Real ballistic integration: gravity drop + quadratic aerodynamic drag
       const speed = pr.vel.length();
-      const dragFactor = Math.max(0.5, 1 - pr.airDrag * speed * dt);
-      pr.vel.multiplyScalar(dragFactor);
-      pr.vel.y -= 9.81 * pr.gravityDrop * dt;
-
+      const dragDecel = pr.airDrag * speed * speed * dt;
+      if (speed > 1) {
+        const newSpeed = Math.max(1, speed - dragDecel);
+        pr.vel.multiplyScalar(newSpeed / speed);
+      }
+      pr.vel.y -= pr.gravityDrop * dt;
       pr.pos.addScaledVector(pr.vel, dt);
+
       const stepDist = pr.pos.distanceTo(pr.prevPos);
       pr.distanceTraveled += stepDist;
 
-      let hit = false;
-      let hitSurface: 'ground' | 'structure' = 'ground';
-      let hitPoint = pr.pos.clone();
+      // 1. Check opaque static obstacles FIRST (walls, rocks, trees, Gloo Walls) & hard floor
+      let bestObstacleT = 2.0;
+      let obstacleSurface: 'ground' | 'structure' | null = null;
+      const hitPos = new THREE.Vector3();
 
-      // 1. Check swept segment against all active building/wall ColliderBoxes
-      let bestT = 2.0;
       for (let c = 0; c < colliders.length; c++) {
-        const t = segmentIntersectsAABB(pr.prevPos, pr.pos, colliders[c]);
-        if (t !== null && t < bestT) {
-          bestT = t;
-          hit = true;
-          hitSurface = 'structure';
+        const tHit = segmentIntersectsAABB(pr.prevPos, pr.pos, colliders[c]);
+        if (tHit !== null && tHit < bestObstacleT) {
+          bestObstacleT = tHit;
+          obstacleSurface = 'structure';
         }
       }
-      if (hit && bestT <= 1.0) {
-        hitPoint.lerpVectors(pr.prevPos, pr.pos, bestT);
-      }
 
-      // 2. Check swept segment against hard road/terrain surface
-      const floorY = physics.sampleHardFloor(hitPoint.x, hitPoint.z);
-      if (hitPoint.y <= floorY) {
-        hit = true;
-        hitSurface = 'ground';
-        hitPoint.y = floorY + 0.04;
-      }
-
-      if (hit || pr.ageSec >= pr.maxLifetimeSec) {
-        if (hit) {
-          const rangeRatio = pr.distanceTraveled / Math.max(1, pr.effectiveRange);
-          const falloff = rangeRatio <= 1 ? 1.0 : Math.max(0.35, 1.0 - (rangeRatio - 1) * 0.35);
-          const ev: ProjectileImpactEvent = {
-            weaponId: pr.weaponId,
-            category: pr.category,
-            position: { x: hitPoint.x, y: hitPoint.y, z: hitPoint.z },
-            surface: hitSurface,
-            distanceMeters: Math.round(pr.distanceTraveled * 10) / 10,
-            impactDamage: Math.round(pr.baseDamage * falloff * 10) / 10
-          };
-          impacts.push(ev);
-          this.lastImpact = ev;
-          this.spawnImpactPuff(hitPoint, pr.category === 'Special');
+      const floorY = physics.sampleHardFloor(pr.pos.x, pr.pos.z);
+      if (pr.pos.y <= floorY) {
+        const prevFloor = physics.sampleHardFloor(pr.prevPos.x, pr.prevPos.z);
+        const denom = (pr.prevPos.y - prevFloor) - (pr.pos.y - floorY);
+        const tGround = Math.abs(denom) > 1e-5 ? Math.max(0, Math.min(1, (pr.prevPos.y - prevFloor) / denom)) : 1.0;
+        if (tGround < bestObstacleT) {
+          bestObstacleT = tGround;
+          obstacleSurface = 'ground';
         }
-
-        this.group.remove(pr.mesh);
-        (pr.mesh.material as THREE.Material).dispose();
-        this.projectiles.splice(i, 1);
-      } else {
-        pr.mesh.position.copy(pr.pos);
-        pr.mesh.lookAt(pr.pos.clone().add(pr.vel));
       }
+
+      // 2. Check alive enemy bots (Head hitbox & Body hitbox) ONLY if closer than any opaque obstacle!
+      let bestBotT = bestObstacleT;
+      let hitBot: BotHitTarget | null = null;
+      let hitZone: 'head' | 'body' = 'body';
+
+      if (bots && bots.length > 0) {
+        for (let b = 0; b < bots.length; b++) {
+          const bot = bots[b];
+          if (!bot.alive) continue;
+          // Fast broad-phase check
+          const dx = bot.x - pr.prevPos.x;
+          const dz = bot.z - pr.prevPos.z;
+          const maxStepSq = (stepDist + 2.5) * (stepDist + 2.5);
+          if (dx * dx + dz * dz > maxStepSq) continue;
+
+          // Head hitbox (y + 1.50 .. y + 1.88)
+          const headBox: ColliderBox = { cx: bot.x, cy: bot.y + 1.68, cz: bot.z, hx: 0.24, hy: 0.21, hz: 0.24 };
+          const tHead = segmentIntersectsAABB(pr.prevPos, pr.pos, headBox);
+          if (tHead !== null && tHead < bestBotT) {
+            bestBotT = tHead;
+            hitBot = bot;
+            hitZone = 'head';
+          }
+
+          // Body hitbox (y + 0.12 .. y + 1.50)
+          const bodyBox: ColliderBox = { cx: bot.x, cy: bot.y + 0.82, cz: bot.z, hx: 0.36, hy: 0.68, hz: 0.32 };
+          const tBody = segmentIntersectsAABB(pr.prevPos, pr.pos, bodyBox);
+          if (tBody !== null && tBody < bestBotT) {
+            bestBotT = tBody;
+            hitBot = bot;
+            hitZone = 'body';
+          }
+        }
+      }
+
+      if (hitBot) {
+        hitPos.lerpVectors(pr.prevPos, pr.pos, bestBotT);
+        const wpn = getWeaponById(pr.weaponId);
+        let dmg = wpn ? computeRealWeaponDamage(wpn, hitZone, pr.distanceTraveled) : 0;
+        let killed = false;
+        let botName = hitBot.name;
+        if (onBotHit) {
+          const res = onBotHit(hitBot.id, pr.weaponId, hitZone, pr.distanceTraveled);
+          dmg = res.damage;
+          killed = res.killed;
+          botName = res.botName;
+        }
+        const ev: ProjectileImpactEvent = {
+          weaponId: pr.weaponId,
+          category: pr.category,
+          position: { x: hitPos.x, y: hitPos.y, z: hitPos.z },
+          surface: hitZone === 'head' ? 'bot_head' : 'bot_body',
+          distanceMeters: Math.round(pr.distanceTraveled),
+          impactDamage: dmg,
+          targetBotId: hitBot.id,
+          targetBotName: botName,
+          killed
+        };
+        this.lastImpact = ev;
+        impacts.push(ev);
+        this.spawnImpactPuff(hitPos);
+        this.removeProjectileAt(i);
+        continue;
+      }
+
+      if (obstacleSurface !== null) {
+        // Hit opaque wall, rock, tree, Gloo Wall, or ground -> ZERO damage to objects!
+        hitPos.lerpVectors(pr.prevPos, pr.pos, Math.min(1, bestObstacleT));
+        const ev: ProjectileImpactEvent = {
+          weaponId: pr.weaponId,
+          category: pr.category,
+          position: { x: hitPos.x, y: hitPos.y, z: hitPos.z },
+          surface: obstacleSurface,
+          distanceMeters: Math.round(pr.distanceTraveled),
+          impactDamage: 0
+        };
+        this.lastImpact = ev;
+        impacts.push(ev);
+        this.spawnImpactPuff(hitPos);
+        this.removeProjectileAt(i);
+        continue;
+      }
+
+      pr.mesh.position.copy(pr.pos);
+      pr.mesh.lookAt(pr.pos.clone().add(pr.vel));
     }
 
-    // Update impact dust/spark puffs
     for (let i = this.puffs.length - 1; i >= 0; i--) {
       const pf = this.puffs[i];
       pf.age += dt;
@@ -442,7 +573,7 @@ export class BallisticPhysicsEngine {
         this.group.remove(pf.mesh);
         this.puffs.splice(i, 1);
       } else {
-        const s = 1 + (pf.age / pf.maxAge) * 1.4;
+        const s = 1 + (pf.age / pf.maxAge) * 2.1;
         pf.mesh.scale.setScalar(s);
       }
     }
@@ -450,14 +581,29 @@ export class BallisticPhysicsEngine {
     return impacts;
   }
 
+  private spawnImpactPuff(pos: THREE.Vector3): void {
+    const m = new THREE.Mesh(this.puffGeo, this.puffMat);
+    m.position.copy(pos);
+    this.group.add(m);
+    this.puffs.push({ mesh: m, age: 0, maxAge: 0.24 });
+  }
+
+  private removeProjectileAt(idx: number): void {
+    const pr = this.projectiles[idx];
+    this.group.remove(pr.mesh);
+    (pr.mesh.material as THREE.Material).dispose();
+    this.projectiles.splice(idx, 1);
+  }
+
   public getTelemetry(): WeaponCombatTelemetry {
-    const def = this.activeWeaponId ? getWeaponById(this.activeWeaponId) : null;
+    const def = this.activeWeaponId ? getWeaponById(this.activeWeaponId) : undefined;
     const cap = def?.gameStats.magazineCapacity ?? 0;
     const cur = def ? (this.magAmmo.get(def.id) ?? cap) : 0;
     return {
-      weaponId: this.activeWeaponId,
+      weaponId: def?.id ?? null,
       weaponName: def?.name ?? 'Unarmed',
       category: def?.category ?? null,
+      scopeZoom: def ? DEFAULT_CATEGORY_SCOPE_ZOOM[def.category] : 1,
       magAmmo: cur,
       magCapacity: cap,
       reloading: this.reloadRemainingSec > 0,
@@ -471,11 +617,9 @@ export class BallisticPhysicsEngine {
   }
 
   public dispose(): void {
-    for (const pr of this.projectiles) {
-      this.group.remove(pr.mesh);
-      (pr.mesh.material as THREE.Material).dispose();
+    while (this.projectiles.length > 0) {
+      this.removeProjectileAt(this.projectiles.length - 1);
     }
-    this.projectiles.length = 0;
     for (const pf of this.puffs) {
       this.group.remove(pf.mesh);
     }
@@ -483,5 +627,7 @@ export class BallisticPhysicsEngine {
     this.tracerGeo.dispose();
     this.puffGeo.dispose();
     this.puffMat.dispose();
+    this.muzzleFlashMesh.geometry.dispose();
+    (this.muzzleFlashMesh.material as THREE.Material).dispose();
   }
 }

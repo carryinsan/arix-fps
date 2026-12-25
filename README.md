@@ -1,4 +1,10 @@
-# VEYRA V9.2.0 — Physical Gunfight & Gloo Shield Edition
+# VEYRA V9.2.1 — Physical Gunfight & Gloo Shield Edition
+
+## V9.2.1 — Ground-Lock & Heightfield Fix
+- **Column-Major Rapier Heightfield (`src/physics/PhysicsWorld.ts`)**: Fixed heightfield indexing from row-major `heights[iz * (segs + 1) + ix]` to Rapier 3D's required column-major `heights[ix * (segs + 1) + iz]`, eliminating the diagonal terrain-collider mirror that created invisible hills over flat ground and POIs.
+- **Real Supported-Floor Check (`sampleSupportedFloor`)**: Replaced the height-offset `onElevatedStructure` heuristic with an exact check against terrain/roads plus real static building floors and stairs within the player capsule footprint.
+- **Strict Non-Jump Ground Clamp**: Removed the `+0.18 m/frame` upward step allowance when not jumping; non-jump movement now locks strictly to `targetCenterY = supportFloorY + capsuleBottomOffset + 0.05` (or falls smoothly under gravity when stepping off a balcony) so the player can never float or climb into mid-air.
+- **Automated Regression Test (`src/tests/physics.test.ts`)**: Added a 100 m non-diagonal hill (`x !== z`) and 100 m main POI (`meridian-city`) walk test verifying feet stay strictly within `0.15 m` of real ground with zero flying.
 
 ## What's New in V9.2.0
 - **Bulletproof Gloo Wall Shield Blocking (Bug Fix):** Enforced exact oriented 3D `GlooWallSystem.hitTestSegment(from, to)` with slope-spanning vertical bounds for **all** bots (Close & Medium LOD) and player projectiles—zero damage ever leaks through a Gloo Wall, even on steep hills. Absorbed shots visibly flash the Gloo Wall icy-white, etch glowing crack marks, burst sparks, and play a heavy polymer-shield thud.

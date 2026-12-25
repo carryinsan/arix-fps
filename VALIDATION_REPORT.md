@@ -1,3 +1,10 @@
+## V9.2.1 Verification Summary
+- **TypeScript (`tsc --noEmit`)**: 0 errors
+- **Unit & Integration Tests (`vitest run`)**: 15/15 files, 54/54 tests passed
+  - `src/tests/physics.test.ts`: Verified 100 m non-diagonal hill (`x !== z`) walk + 100 m `meridian-city` POI walk without jumping (`Math.abs(feetY - expectedFloorY) < 0.15` on every step, `grounded === true`).
+  - `src/tests/interiors.test.ts`: Verified continuous Rapier traversal through all 22 doorways and all 17 two-story staircases with zero teleports.
+- **Production Build (`vite build`)**: Passed cleanly.
+
 # VEYRA V9.2.0 — Validation Report
 
 - **TypeScript (`tsc --noEmit`)**: PASS (0 errors)

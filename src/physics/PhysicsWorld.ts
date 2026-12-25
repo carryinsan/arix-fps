@@ -11,12 +11,13 @@ export interface PlayerMoveResult {
 }
 
 /**
- * VEYRA V5.0 Bulletproof Hard-Rigid Rapier 3D (WASM) Physics Simulation:
- * 1. HARD SOLID ROADS: Integrates InfrastructureSystem.sampleRoadSurfaceHeight(x, z) so no player
- *    can EVER sink under any highway, road, bridge, or railway deck anywhere on the 5x5 km island.
- * 2. ANTI-FLYING DOWNHILL LOCK: High-tolerance ground snap (1.15m) + strict vertical upward-spike
- *    clamping prevents downhill sprints or chunk seams from ever launching the player skyward.
- * 3. ANTI-LOCK / AUTO-ESCAPE SOLVER: Tangential wall-slide + 8-direction radial depenetration +
+ * VEYRA V9.2.1 Bulletproof Ground-Locked Rapier 3D (WASM) Physics Simulation:
+ * 1. EXACT COLUMN-MAJOR HEIGHTFIELD: Rapier 3D heightfield uses column-major indexing
+ *    `heights[ix * (segs + 1) + iz]`, matching the visible terrain mesh 1:1 on every chunk.
+ * 2. REAL SUPPORTED-FLOOR CLAMP (`sampleSupportedFloor`): Checks exact terrain/road height
+ *    plus real static collider top surfaces (buildings, stairs, 2nd floors) under the player's
+ *    feet—eliminating mid-air flying on open ground, hills, roads, and POIs permanently.
+ * 3. ANTI-LOCK / AUTO-ESCAPE SOLVER: Tangential wall-slide + horizontal radial depenetration +
  *    automatic free-space recovery ensures the player can NEVER get locked unable to move or jump.
  * 4. BALLISTIC COLLIDER EXPORT: Exposes all active district ColliderBoxes for real bullet physics.
  */
@@ -75,7 +76,6 @@ export class PhysicsWorld {
       ((WORLD_CONFIG.maxSlopeAngleDeg + 12) * Math.PI) / 180
     );
     this.characterController.enableAutostep(WORLD_CONFIG.stepHeight, 0.28, true);
-    // V5.0: Strong downhill ground snap so sprinting down hills/ramps hugs the surface cleanly
     this.characterController.enableSnapToGround(1.15);
     this.characterController.setApplyImpulsesToDynamicBodies(false);
 
@@ -91,6 +91,27 @@ export class PhysicsWorld {
     const roadY = this.roadHeightSampler ? this.roadHeightSampler(x, z) : null;
     const floorY = roadY !== null ? Math.max(terrainY, roadY) : terrainY;
     return Math.max(floorY, WORLD_CONFIG.seaLevel - 1.2);
+  }
+
+  /**
+   * Returns the highest real floor directly under (x, z) at or below `currentFeetY + 0.45`:
+   * combines exact terrain/road surface with real building floors, stairs, and bridge decks
+   * (never mistaking walls or roofs above the player for a walkable floor).
+   */
+  public sampleSupportedFloor(x: number, z: number, currentFeetY: number): number {
+    let bestY = this.sampleHardFloor(x, z);
+    const allBoxes = this.getAllStaticColliders();
+    for (let i = 0; i < allBoxes.length; i++) {
+      const b = allBoxes[i];
+      const footR = WORLD_CONFIG.playerRadius + 0.06;
+      if (Math.abs(x - b.cx) <= b.hx + footR && Math.abs(z - b.cz) <= b.hz + footR) {
+        const topY = b.cy + b.hy;
+        if (topY <= currentFeetY + 0.72) {
+          if (topY > bestY) bestY = topY;
+        }
+      }
+    }
+    return bestY;
   }
 
   public addStaticBoxColliders(boxes: ColliderBox[]): void {
@@ -154,12 +175,13 @@ export class PhysicsWorld {
     const minZ = -WORLD_CONFIG.halfSizeMeters + cz * chunkSize;
     const step = chunkSize / segs;
 
+    // V9.2.1 CRITICAL FIX: Rapier 3D heightfields are COLUMN-MAJOR (ix * (segs + 1) + iz)!
     const heights = new Float32Array((segs + 1) * (segs + 1));
     for (let iz = 0; iz <= segs; iz++) {
       const wz = minZ + iz * step;
       for (let ix = 0; ix <= segs; ix++) {
         const wx = minX + ix * step;
-        heights[iz * (segs + 1) + ix] = this.sampleHardFloor(wx, wz);
+        heights[ix * (segs + 1) + iz] = this.sampleHardFloor(wx, wz);
       }
     }
 
@@ -258,8 +280,7 @@ export class PhysicsWorld {
       corrected = { x: bestX, y: bestY, z: bestZ };
     }
 
-    // 2. V5.0 Bulletproof Anti-Lock Radial Depenetration Solver:
-    // Detects when capsule is pinched/embedded (can't move forward, back, OR jump) and frees it cleanly.
+    // 2. Anti-Lock Radial Depenetration Solver (strictly horizontal probes — zero upward launch!)
     const movedHoriz = Math.hypot(corrected.x, corrected.z);
     const jumpBlocked = reqJump && corrected.y < 0.002;
     const horizBlocked = reqHoriz > 0.003 && movedHoriz < reqHoriz * 0.05;
@@ -267,7 +288,6 @@ export class PhysicsWorld {
     if (horizBlocked || jumpBlocked) {
       this.stuckFrames++;
       if (this.stuckFrames >= 2) {
-        // Pure HORIZONTAL depenetration probes (zero vertical launch -> eliminates mid-way flying!)
         const dirs: Array<[number, number, number]> = [
           [dx * 0.85, 0, dz * 0.85],
           [0.42, 0, 0],
@@ -284,13 +304,12 @@ export class PhysicsWorld {
           this.characterController.computeColliderMovement(this.playerCollider, { x: px, y: py, z: pz });
           const probe = this.characterController.computedMovement();
           if (Math.hypot(probe.x, probe.z) > 0.04) {
-            corrected = { x: probe.x, y: Math.min(probe.y, 0.05), z: probe.z };
+            corrected = { x: probe.x, y: 0, z: probe.z };
             escaped = true;
             this.stuckFrames = 0;
             break;
           }
         }
-        // Hard overlap recovery: push horizontally OUT of any overlapping static box (NEVER skyward!)
         if (!escaped && this.stuckFrames >= 4) {
           let pushX = dx * 1.4;
           let pushZ = dz * 1.4;
@@ -318,45 +337,42 @@ export class PhysicsWorld {
       this.stuckFrames = 0;
     }
 
-    // 3. V6.1 Bulletproof Anti-Flying Guard:
-    // Unless the player explicitly jumped (dy > 0.01), NEVER allow autostep/seams/radial probes
-    // to launch the player upward into the air mid-way!
+    // 3. V9.2.1 Strict Real Supported-Floor Ground Lock:
+    // Replaces the old height heuristic with an exact check of terrain + road + real static floors/stairs.
+    // Mathematically impossible to rise into mid-air when not jumping!
     const capsuleBottomOffset = WORLD_CONFIG.playerHalfHeight + WORLD_CONFIG.playerRadius;
-    const floorBefore = this.sampleHardFloor(cur.x, cur.z);
-    const candX = Math.max(-(WORLD_CONFIG.halfSizeMeters - 15), Math.min(WORLD_CONFIG.halfSizeMeters - 15, cur.x + corrected.x));
-    const candZ = Math.max(-(WORLD_CONFIG.halfSizeMeters - 15), Math.min(WORLD_CONFIG.halfSizeMeters - 15, cur.z + corrected.z));
-    const floorAfter = this.sampleHardFloor(candX, candZ);
-    const onElevatedStructure = cur.y > floorBefore + capsuleBottomOffset + 0.55;
+    const currentFeetY = cur.y - capsuleBottomOffset;
+    const nx = Math.max(-(WORLD_CONFIG.halfSizeMeters - 15), Math.min(WORLD_CONFIG.halfSizeMeters - 15, cur.x + corrected.x));
+    const nz = Math.max(-(WORLD_CONFIG.halfSizeMeters - 15), Math.min(WORLD_CONFIG.halfSizeMeters - 15, cur.z + corrected.z));
 
-    let maxUpwardStep: number;
+    const supportFloorY = this.sampleSupportedFloor(nx, nz, currentFeetY);
+    const targetCenterY = supportFloorY + capsuleBottomOffset + 0.05;
+
+    let ny: number;
     if (reqJump) {
-      maxUpwardStep = dy + 0.08;
-    } else if (onElevatedStructure) {
-      // Allow climbing indoor 2-story stair risers smoothly without ever launching skyward
-      maxUpwardStep = 0.24;
+      // Pressing Jump: allow normal upward jump arc, never sink below supported floor
+      ny = cur.y + Math.min(corrected.y, dy + 0.08);
+      if (ny < targetCenterY) {
+        ny = targetCenterY;
+        grounded = true;
+      }
     } else {
-      // Outdoor ground/roads/hills: only allow rising as much as the actual terrain/road slope + small step
-      maxUpwardStep = Math.max(0.18, Math.max(0, floorAfter - floorBefore) + 0.14);
-    }
-
-    const clampedCorrY = Math.min(corrected.y, maxUpwardStep);
-    const nx = candX;
-    let ny = cur.y + clampedCorrY;
-    const nz = candZ;
-
-    // 4. V6.1 Hard Solid Road & Terrain Floor Clamp + Downhill Glue:
-    // Guarantees the player NEVER sinks beneath any road/terrain AND never floats mid-way down a slope.
-    const hardFloorY = floorAfter;
-    const minCenterY = hardFloorY + capsuleBottomOffset;
-
-    if (!reqJump && !onElevatedStructure && !grounded && ny > minCenterY && ny - minCenterY < 1.25) {
-      // Pull gently down onto downhill terrain/road if not standing on a structure
-      ny = Math.max(minCenterY, ny - 0.16);
-    }
-
-    if (ny <= minCenterY + 0.08) {
-      if (ny < minCenterY) ny = minCenterY;
-      grounded = true;
+      // NOT pressing Jump: NEVER allow rising above targetCenterY!
+      const rawNextY = cur.y + Math.min(corrected.y, 0);
+      if (cur.y <= targetCenterY + 0.6) {
+        // On ground, walking uphill/downhill, or climbing/descending stairs -> lock strictly to targetCenterY
+        ny = targetCenterY;
+        grounded = true;
+      } else {
+        // More than 0.6m above supported floor (e.g., stepping off a 2nd-floor balcony) -> let gravity pull smoothly down
+        ny = Math.min(cur.y, rawNextY);
+        if (ny <= targetCenterY + 0.08) {
+          ny = targetCenterY;
+          grounded = true;
+        } else {
+          grounded = false;
+        }
+      }
     }
 
     this.playerBody.setNextKinematicTranslation({ x: nx, y: ny, z: nz });

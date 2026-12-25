@@ -61,7 +61,7 @@ export interface WorldConfig {
 
 export const WORLD_CONFIG: WorldConfig = {
   name: 'VEYRA',
-  version: 'v9.2.0 — Physical Gunfight & Gloo Shield Edition (400P Squads)',
+  version: 'v9.2.1 — Physical Gunfight & Gloo Shield Edition (400P Squads)',
   sizeMeters: 5000,
   halfSizeMeters: 2500,
   chunksPerAxis: 16,

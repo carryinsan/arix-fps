@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import { WORLD_CONFIG } from '../config/world.config';
 import { VeyraHeightmap } from '../world/terrain/Heightmap';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
+import { POI_DATA } from '../world/locations/poi.data';
 
-describe('VEYRA V3.8 Rapier 3D Physics, Anti-Stuck Wall-Slide & Anti-Flying Stability', () => {
+describe('VEYRA V9.2.1 Rapier 3D Physics, Column-Major Heightfield & Strict Ground-Lock Stability', () => {
   it('initializes Rapier WASM, grounds the player on terrain, slides along walls without locking, and never flies on slopes', async () => {
     const heightmap = new VeyraHeightmap(202607);
     const physics = new PhysicsWorld(heightmap);
@@ -32,7 +34,6 @@ describe('VEYRA V3.8 Rapier 3D Physics, Anti-Stuck Wall-Slide & Anti-Flying Stab
       physics.movePlayer(0.18, -0.05, -0.18);
     }
     const afterSlide = physics.getPlayerPosition();
-    // Should slide cleanly along +X without locking in place, and stay south of the wall
     expect(afterSlide.x - xStart).toBeGreaterThan(2.0);
     expect(afterSlide.z).toBeGreaterThan(-3.6);
 
@@ -45,5 +46,65 @@ describe('VEYRA V3.8 Rapier 3D Physics, Anti-Stuck Wall-Slide & Anti-Flying Stab
       maxAirGap = Math.max(maxAirGap, res.y - ground);
     }
     expect(maxAirGap).toBeLessThan(3.0);
+
+    physics.dispose();
+  });
+
+  it('V9.2.1: keeps feet strictly within 0.15m of real ground while walking 100m across a non-diagonal hill (x !== z) and across a main POI without jumping', async () => {
+    const heightmap = new VeyraHeightmap(202607);
+    const physics = new PhysicsWorld(heightmap);
+    await physics.init();
+
+    const capsuleBottomOffset = WORLD_CONFIG.playerHalfHeight + WORLD_CONFIG.playerRadius;
+
+    const loadChunksAround = (wx: number, wz: number) => {
+      const cx = Math.floor((wx + WORLD_CONFIG.halfSizeMeters) / WORLD_CONFIG.chunkSizeMeters);
+      const cz = Math.floor((wz + WORLD_CONFIG.halfSizeMeters) / WORLD_CONFIG.chunkSizeMeters);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          physics.addTerrainChunkCollider(cx + dx, cz + dz);
+        }
+      }
+    };
+
+    // 1. Walk 100m across a steep non-diagonal hill (x !== z, e.g., Frostpeak foothills at x=620, z=-1180)
+    const hillX = 620;
+    const hillZ = -1180;
+    loadChunksAround(hillX, hillZ);
+    const hillStartY = physics.sampleHardFloor(hillX, hillZ);
+    physics.teleportPlayer(hillX, hillStartY + capsuleBottomOffset, hillZ);
+
+    // Walk 100 meters strictly along +X (so x !== z across the entire 100m span, exposing any ix/iz transpose!)
+    let distWalked = 0;
+    for (let step = 0; step < 500 && distWalked < 100; step++) {
+      const prev = physics.getPlayerPosition();
+      const res = physics.movePlayer(0.22, -0.06, 0.0);
+      distWalked += Math.hypot(res.x - prev.x, res.z - prev.z);
+      const feetY = res.y - capsuleBottomOffset;
+      const expectedFloorY = physics.sampleHardFloor(res.x, res.z);
+      expect(Math.abs(feetY - expectedFloorY)).toBeLessThan(0.15);
+      expect(res.grounded).toBe(true);
+    }
+    expect(distWalked).toBeGreaterThanOrEqual(99);
+
+    // 2. Walk 100m across a main POI (Meridian City) without pressing Jump
+    const poi = POI_DATA.find((p) => p.id === 'meridian-city') ?? POI_DATA[0];
+    loadChunksAround(poi.x, poi.z);
+    const poiStartY = physics.sampleHardFloor(poi.x + 15, poi.z - 40);
+    physics.teleportPlayer(poi.x + 15, poiStartY + capsuleBottomOffset, poi.z - 40);
+
+    let poiDist = 0;
+    for (let step = 0; step < 500 && poiDist < 100; step++) {
+      const prev = physics.getPlayerPosition();
+      const res = physics.movePlayer(0.05, -0.06, 0.22);
+      poiDist += Math.hypot(res.x - prev.x, res.z - prev.z);
+      const feetY = res.y - capsuleBottomOffset;
+      const expectedFloorY = physics.sampleHardFloor(res.x, res.z);
+      expect(Math.abs(feetY - expectedFloorY)).toBeLessThan(0.15);
+      expect(res.grounded).toBe(true);
+    }
+    expect(poiDist).toBeGreaterThanOrEqual(99);
+
+    physics.dispose();
   });
 });

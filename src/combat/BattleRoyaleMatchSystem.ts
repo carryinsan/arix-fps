@@ -32,6 +32,8 @@ export interface BotCombatant {
   targetPos: { x: number; z: number };
   strafeDir: number;
   strafeTimer: number;
+  dyingTimer: number;
+  deathDir: number;
   mesh: THREE.Group;
   bodyMesh: THREE.Mesh;
   headMesh: THREE.Mesh;
@@ -54,6 +56,29 @@ export interface KillFeedEvent {
   text: string;
   headshot: boolean;
   timestamp: number;
+}
+
+export interface PlayerDamagedEvent {
+  attackerName: string;
+  attackerX: number;
+  attackerZ: number;
+  weaponName: string;
+  damage: number;
+  zone: 'head' | 'body' | 'storm';
+  distanceMeters: number;
+  isStorm: boolean;
+}
+
+export interface PlayerEliminationSummary {
+  rank: number;
+  totalPlayers: number;
+  killerName: string;
+  killerWeapon: string;
+  distanceMeters: number;
+  isStorm: boolean;
+  kills: number;
+  headshots: number;
+  damageDealt: number;
 }
 
 export interface MatchHUDState {
@@ -79,6 +104,8 @@ export interface MatchHUDState {
   zoneDamagePerSec: number;
   inhalersLeft: number;
   medkitsLeft: number;
+  playerKillStreak: number;
+  eliminationSummary: PlayerEliminationSummary | null;
   killFeed: KillFeedEvent[];
 }
 
@@ -121,6 +148,16 @@ function makeSeededRng(seed: number): () => number {
 export class BattleRoyaleMatchSystem {
   public readonly group = new THREE.Group();
   public readonly planeGroup = new THREE.Group();
+  public onPlayerDamaged?: (ev: PlayerDamagedEvent) => void;
+  private playerKillStreak = 0;
+  private lastPlayerKillSec = -99;
+  private eliminationSummary: PlayerEliminationSummary | null = null;
+  private readonly deathCrates: Array<{ mesh: THREE.Mesh; x: number; y: number; z: number; age: number }> = [];
+  private readonly deathPuffs: Array<{ mesh: THREE.Mesh; age: number; maxAge: number }> = [];
+  private readonly crateGeo = new THREE.BoxGeometry(0.72, 0.46, 0.56);
+  private readonly crateMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.55, roughness: 0.35, metalness: 0.45 });
+  private readonly deathPuffGeo = new THREE.SphereGeometry(0.45, 7, 7);
+  private readonly deathPuffMat = new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.85 });
 
   private readonly bots: BotCombatant[] = [];
   private phase: MatchPhase = 'free_roam';
@@ -282,6 +319,7 @@ export class BattleRoyaleMatchSystem {
    */
   public startMatch(physics: PhysicsWorld, glooWalls: GlooWallSystem, seed = Date.now()): void {
     this.clearBots();
+    this.clearDeathFX();
     glooWalls.clearAll(physics);
 
     this.phase = 'plane_drop';
@@ -300,6 +338,10 @@ export class BattleRoyaleMatchSystem {
     this.playerZoneDmgAcc = 0;
     this.inhalersLeft = 5;
     this.medkitsLeft = 3;
+    this.playerKillStreak = 0;
+    this.lastPlayerKillSec = -99;
+    this.eliminationSummary = null;
+    this.clearDeathFX();
     this.safeZoneWallMesh.visible = true;
     this.safeZoneWallMesh.position.set(this.safeZoneCenter.x, 180, this.safeZoneCenter.y);
     this.safeZoneWallMesh.scale.set(this.safeZoneRadius, 1, this.safeZoneRadius);
@@ -394,6 +436,8 @@ export class BattleRoyaleMatchSystem {
         targetPos: { x: nextPoi.x + (rng() - 0.5) * 120, z: nextPoi.z + (rng() - 0.5) * 120 },
         strafeDir: rng() > 0.5 ? 1 : -1,
         strafeTimer: 1.5 + rng() * 2.5,
+        dyingTimer: 0,
+        deathDir: rng() > 0.5 ? 1 : -1,
         mesh,
         bodyMesh,
         headMesh
@@ -435,11 +479,11 @@ export class BattleRoyaleMatchSystem {
     distanceMeters: number,
     physics: PhysicsWorld,
     glooWalls: GlooWallSystem
-  ): { applied: boolean; killed: boolean; damage: number; remainingHp: number; botName: string } {
+  ): { applied: boolean; killed: boolean; damage: number; remainingHp: number; botName: string; streak: number } {
     const bot = this.bots.find((b) => b.id === botId);
     const weapon = getWeaponById(weaponId);
     if (!bot || !bot.alive || !weapon) {
-      return { applied: false, killed: false, damage: 0, remainingHp: 0, botName: '' };
+      return { applied: false, killed: false, damage: 0, remainingHp: 0, botName: '', streak: 0 };
     }
 
     const dmg = computeRealWeaponDamage(weapon, hitZone, distanceMeters);
@@ -448,10 +492,15 @@ export class BattleRoyaleMatchSystem {
 
     let killed = false;
     if (bot.hp <= 0) {
-      bot.alive = false;
-      bot.mesh.visible = false;
+      this.triggerBotEliminationFX(bot);
       this.playerKills++;
       if (hitZone === 'head') this.playerHeadshots++;
+      if (this.elapsedMatchSec - this.lastPlayerKillSec <= 12) {
+        this.playerKillStreak++;
+      } else {
+        this.playerKillStreak = 1;
+      }
+      this.lastPlayerKillSec = this.elapsedMatchSec;
       killed = true;
       this.pushKillFeed(`YOU eliminated ${bot.name} (${weapon.name}${hitZone === 'head' ? ' HEADSHOT' : ''})`, hitZone === 'head');
       this.checkVictory();
@@ -465,7 +514,7 @@ export class BattleRoyaleMatchSystem {
       }
     }
 
-    return { applied: true, killed, damage: dmg, remainingHp: bot.hp, botName: bot.name };
+    return { applied: true, killed, damage: dmg, remainingHp: bot.hp, botName: bot.name, streak: killed ? this.playerKillStreak : 0 };
   }
 
   /**
@@ -591,8 +640,18 @@ export class BattleRoyaleMatchSystem {
           const tickDmg = Math.floor(this.playerZoneDmgAcc);
           this.playerZoneDmgAcc -= tickDmg;
           this.playerHp = Math.max(0, this.playerHp - tickDmg);
+          this.onPlayerDamaged?.({
+            attackerName: 'Safe Zone Storm',
+            attackerX: this.safeZoneCenter.x,
+            attackerZ: this.safeZoneCenter.y,
+            weaponName: 'Storm',
+            damage: tickDmg,
+            zone: 'storm',
+            distanceMeters: Math.round(distFromZone - this.safeZoneRadius),
+            isStorm: true
+          });
           if (this.playerHp <= 0) {
-            this.phase = 'eliminated';
+            this.recordPlayerElimination('Safe Zone Storm', 'Storm', Math.round(distFromZone - this.safeZoneRadius), true);
             this.pushKillFeed('YOU were eliminated by the Safe Zone Storm', false);
           }
         }
@@ -653,6 +712,7 @@ export class BattleRoyaleMatchSystem {
       }
     }
 
+    this.updateDeathFX(dt, playerPos);
     return { landedPos };
   }
 
@@ -728,10 +788,20 @@ export class BattleRoyaleMatchSystem {
                 const fairDmg = Math.max(6, Math.round(dmg * 0.65));
                 this.playerHp = Math.max(0, this.playerHp - fairDmg);
                 bot.damageDealt += fairDmg;
+                this.onPlayerDamaged?.({
+                  attackerName: bot.name,
+                  attackerX: bot.x,
+                  attackerZ: bot.z,
+                  weaponName: wpn.name,
+                  damage: fairDmg,
+                  zone,
+                  distanceMeters: Math.round(nearestTarget.dist),
+                  isStorm: false
+                });
                 if (this.playerHp <= 0) {
                   bot.kills++;
                   if (zone === 'head') bot.headshots++;
-                  this.phase = 'eliminated';
+                  this.recordPlayerElimination(bot.name, wpn.name, Math.round(nearestTarget.dist), false);
                   this.pushKillFeed(`${bot.name} eliminated YOU (${wpn.name})`, zone === 'head');
                 }
               } else if (nearestTarget.botRef && nearestTarget.botRef.alive) {
@@ -749,8 +819,7 @@ export class BattleRoyaleMatchSystem {
                 }
 
                 if (victim.hp <= 0) {
-                  victim.alive = false;
-                  victim.mesh.visible = false;
+                  this.triggerBotEliminationFX(victim);
                   bot.kills++;
                   if (zone === 'head') bot.headshots++;
                   this.pushKillFeed(`${bot.name} eliminated ${victim.name}`, zone === 'head');
@@ -811,8 +880,7 @@ export class BattleRoyaleMatchSystem {
       const zoneDps = this.safeZonePhase === 1 ? 2 : this.safeZonePhase === 2 ? 4 : this.safeZonePhase === 3 ? 7 : this.safeZonePhase === 4 ? 12 : 18;
       bot.hp = Math.max(0, bot.hp - zoneDps * dt);
       if (bot.hp <= 0) {
-        bot.alive = false;
-        bot.mesh.visible = false;
+        this.triggerBotEliminationFX(bot);
         this.pushKillFeed(`${bot.name} was eliminated by Safe Zone`, false);
         this.checkVictory();
         return;
@@ -842,6 +910,17 @@ export class BattleRoyaleMatchSystem {
     const aliveBots = this.bots.filter((b) => b.alive).length;
     if (aliveBots === 0 && this.playerHp > 0) {
       this.phase = 'victory';
+      this.eliminationSummary = {
+        rank: 1,
+        totalPlayers: this.bots.length + 1,
+        killerName: '',
+        killerWeapon: '',
+        distanceMeters: 0,
+        isStorm: false,
+        kills: this.playerKills,
+        headshots: this.playerHeadshots,
+        damageDealt: this.playerDamage
+      };
     }
   }
 
@@ -873,6 +952,8 @@ export class BattleRoyaleMatchSystem {
       zoneDamagePerSec: this.safeZonePhase === 1 ? 2 : this.safeZonePhase === 2 ? 4 : this.safeZonePhase === 3 ? 7 : this.safeZonePhase === 4 ? 12 : 18,
       inhalersLeft: this.inhalersLeft,
       medkitsLeft: this.medkitsLeft,
+      playerKillStreak: this.playerKillStreak,
+      eliminationSummary: this.eliminationSummary,
       killFeed: [...this.killFeed]
     };
   }
@@ -918,6 +999,93 @@ export class BattleRoyaleMatchSystem {
     return top;
   }
 
+  private recordPlayerElimination(killerName: string, killerWeapon: string, distanceMeters: number, isStorm: boolean): void {
+    const aliveBots = this.bots.filter((b) => b.alive).length;
+    this.phase = 'eliminated';
+    this.eliminationSummary = {
+      rank: aliveBots + 1,
+      totalPlayers: this.bots.length + 1,
+      killerName,
+      killerWeapon,
+      distanceMeters,
+      isStorm,
+      kills: this.playerKills,
+      headshots: this.playerHeadshots,
+      damageDealt: this.playerDamage
+    };
+  }
+
+  private triggerBotEliminationFX(bot: BotCombatant): void {
+    if (!bot.alive) return;
+    bot.alive = false;
+    bot.dyingTimer = 1.5;
+    // Drop a glowing amber loot crate right where the bot fell (capped at 45 active crates for performance)
+    if (this.deathCrates.length >= 45) {
+      const oldest = this.deathCrates.shift();
+      if (oldest) this.group.remove(oldest.mesh);
+    }
+    const crate = new THREE.Mesh(this.crateGeo, this.crateMat);
+    crate.position.set(bot.x, bot.y + 0.24, bot.z);
+    crate.rotation.y = bot.yaw;
+    this.group.add(crate);
+    this.deathCrates.push({ mesh: crate, x: bot.x, y: bot.y, z: bot.z, age: 0 });
+
+    // Quick spark/smoke puff at fall spot
+    if (this.deathPuffs.length < 24) {
+      const puff = new THREE.Mesh(this.deathPuffGeo, this.deathPuffMat);
+      puff.position.set(bot.x, bot.y + 1.1, bot.z);
+      this.group.add(puff);
+      this.deathPuffs.push({ mesh: puff, age: 0, maxAge: 0.45 });
+    }
+  }
+
+  private updateDeathFX(dt: number, playerPos: { x: number; y: number; z: number }): void {
+    // 1. Tip dying bots over smoothly for 1.5 seconds before hiding
+    for (let i = 0; i < this.bots.length; i++) {
+      const b = this.bots[i];
+      if (!b.alive && b.dyingTimer > 0) {
+        b.dyingTimer = Math.max(0, b.dyingTimer - dt);
+        const progress = Math.min(1, (1.5 - b.dyingTimer) / 0.45);
+        b.mesh.rotation.z = b.deathDir * progress * (Math.PI * 0.48);
+        b.mesh.position.y = b.y + 0.15 * (1 - progress);
+        if (b.dyingTimer <= 0) {
+          b.mesh.visible = false;
+          b.mesh.rotation.z = 0;
+        }
+      }
+    }
+
+    // 2. Pulse & animate glowing loot crates
+    for (let i = 0; i < this.deathCrates.length; i++) {
+      const c = this.deathCrates[i];
+      c.age += dt;
+      c.mesh.rotation.y += dt * 0.9;
+      c.mesh.position.y = c.y + 0.26 + Math.sin(c.age * 3.5) * 0.05;
+      c.mesh.visible = Math.hypot(c.x - playerPos.x, c.z - playerPos.z) < 220;
+    }
+
+    // 3. Expand & fade death smoke/spark puffs
+    for (let i = this.deathPuffs.length - 1; i >= 0; i--) {
+      const p = this.deathPuffs[i];
+      p.age += dt;
+      const t = p.age / p.maxAge;
+      if (t >= 1) {
+        this.group.remove(p.mesh);
+        this.deathPuffs.splice(i, 1);
+      } else {
+        p.mesh.scale.setScalar(1 + t * 2.2);
+        p.mesh.position.y += dt * 1.4;
+      }
+    }
+  }
+
+  private clearDeathFX(): void {
+    for (const c of this.deathCrates) this.group.remove(c.mesh);
+    this.deathCrates.length = 0;
+    for (const p of this.deathPuffs) this.group.remove(p.mesh);
+    this.deathPuffs.length = 0;
+  }
+
   private clearBots(): void {
     for (const b of this.bots) {
       this.group.remove(b.mesh);
@@ -938,5 +1106,9 @@ export class BattleRoyaleMatchSystem {
     this.gunMat.dispose();
     this.safeZoneWallMesh.geometry.dispose();
     (this.safeZoneWallMesh.material as THREE.Material).dispose();
+    this.crateGeo.dispose();
+    this.crateMat.dispose();
+    this.deathPuffGeo.dispose();
+    this.deathPuffMat.dispose();
   }
 }

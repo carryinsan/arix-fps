@@ -265,8 +265,8 @@ export class BallisticPhysicsEngine {
   private nextProjId = 1;
   private lastImpact: ProjectileImpactEvent | null = null;
 
-  private readonly tracerGeo = new THREE.BoxGeometry(0.036, 0.036, 1.0);
-  private readonly puffGeo = new THREE.SphereGeometry(0.18, 6, 6);
+  private readonly tracerGeo = new THREE.BoxGeometry(0.056, 0.056, 1.15);
+  private readonly puffGeo = new THREE.SphereGeometry(0.24, 6, 6);
   private readonly puffMat = new THREE.MeshBasicMaterial({
     color: 0xfde68a,
     transparent: true,

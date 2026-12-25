@@ -11,7 +11,7 @@ export class VeyraLighting {
   public readonly skyMesh: THREE.Mesh;
   public readonly sunDirection = new THREE.Vector3(0.45, 0.72, 0.52).normalize();
   public readonly skyColor = new THREE.Color(0x78b2e6);
-  public timeOfDayHours = 10.5; // Crisp mid-morning default
+  public timeOfDayHours = 16.8; // Warm golden-hour sunlight default (V8.0)
   public daylightFactor = 1.0;
 
   private readonly scene: THREE.Scene;
@@ -45,7 +45,7 @@ export class VeyraLighting {
     scene.add(this.hemiLight);
 
     // Atmospheric exponential fog
-    scene.fog = new THREE.FogExp2(0xc4d5e3, 0.00028);
+    scene.fog = new THREE.FogExp2(0xdfc7a9, 0.00030);
 
     // Procedural atmospheric sky dome shader
     this.skyUniforms = {

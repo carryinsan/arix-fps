@@ -7,7 +7,7 @@ export type RegionId =
 
 export type QualityPreset = 'low' | 'medium' | 'high';
 
-export type ExplorerMode = 'overview' | 'inspect-3d' | 'first-person';
+export type ExplorerMode = 'lobby' | 'overview' | 'first-person' | 'inspect-3d';
 
 export interface RegionDefinition {
   id: RegionId;
@@ -61,7 +61,7 @@ export interface WorldConfig {
 
 export const WORLD_CONFIG: WorldConfig = {
   name: 'VEYRA',
-  version: 'v7.0.0 — Complete Unified Trilogy (Island + Arsenal + Characters)',
+  version: 'v8.0.0 — Complete Unified Trilogy (Island + Arsenal + Characters)',
   sizeMeters: 5000,
   halfSizeMeters: 2500,
   chunksPerAxis: 16,

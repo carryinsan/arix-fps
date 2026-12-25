@@ -859,3 +859,169 @@ body {
   color: #051320;
   border-color: var(--accent);
 }
+
+/* ==================== VEYRA V8.0.0 GAME FEEL & 3D LOBBY STYLES ==================== */
+@keyframes veyra-hp-flash {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.veyra-hp-critical {
+  animation: veyra-hp-flash 0.55s ease-in-out infinite;
+}
+
+.lobby-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 46;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 24px 32px 28px;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(9, 13, 22, 0.58) 0%,
+    rgba(9, 13, 22, 0.08) 32%,
+    rgba(9, 13, 22, 0.08) 65%,
+    rgba(9, 13, 22, 0.82) 100%
+  );
+}
+
+.lobby-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  pointer-events: auto;
+}
+
+.lobby-kicker {
+  font: 800 11px/1.2 system-ui, sans-serif;
+  letter-spacing: 0.2em;
+  color: #fbbf24;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+}
+
+.lobby-title {
+  margin: 4px 0 0;
+  font: 900 38px/1.05 system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  color: #f8fafc;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.85);
+}
+
+.lobby-top-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.lobby-icon-btn {
+  background: rgba(10, 15, 26, 0.84);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: #f8fafc;
+  border-radius: 10px;
+  padding: 9px 14px;
+  font: 700 12.5px system-ui, sans-serif;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.lobby-icon-btn:hover {
+  transform: translateY(-1px);
+  border-color: #fbbf24;
+}
+
+.lobby-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 20px;
+  flex-wrap: wrap;
+  pointer-events: auto;
+}
+
+.lobby-char-panel {
+  max-width: 660px;
+}
+
+.lobby-char-label {
+  font: 800 11px system-ui, sans-serif;
+  letter-spacing: 0.14em;
+  color: #fbbf24;
+  margin-bottom: 8px;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+}
+
+.lobby-char-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lobby-char-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  background: rgba(10, 15, 26, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  border-radius: 10px;
+  padding: 8px 12px;
+  color: #e2e8f0;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: border-color 0.14s ease, transform 0.14s ease, background 0.14s ease;
+}
+
+.lobby-char-chip:hover {
+  border-color: #fbbf24;
+  transform: translateY(-2px);
+}
+
+.lobby-char-chip.active {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: #fbbf24;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.35);
+}
+
+.lobby-char-name {
+  font: 800 13px/1.2 system-ui, sans-serif;
+  color: #ffffff;
+}
+
+.lobby-char-role {
+  font: 600 10.5px/1.2 system-ui, sans-serif;
+  color: #cbd5e1;
+  margin-top: 2px;
+}
+
+.lobby-play-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.lobby-play-btn {
+  background: linear-gradient(135deg, #f59e0b 0%, #dc2626 100%);
+  border: 1.5px solid #fde68a;
+  color: #ffffff;
+  border-radius: 14px;
+  padding: 16px 34px;
+  font: 900 18px/1 system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  box-shadow: 0 0 32px rgba(245, 158, 11, 0.55), 0 12px 28px rgba(0, 0, 0, 0.55);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.lobby-play-btn:hover {
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 0 42px rgba(251, 191, 36, 0.78), 0 14px 34px rgba(0, 0, 0, 0.65);
+}
+
+.lobby-play-sub {
+  font: 700 11.5px system-ui, sans-serif;
+  color: #e2e8f0;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+}

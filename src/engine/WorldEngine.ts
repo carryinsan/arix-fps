@@ -29,7 +29,8 @@ import { InventoryManager } from '../arsenal/inventory/inventorySystem';
 import { WorldLootManager, type WorldLootSpawn } from '../world/loot/LootSystem';
 import { BallisticPhysicsEngine, type ProjectileImpactEvent, type WeaponCombatTelemetry } from '../arsenal/weapons/BallisticPhysicsEngine';
 import { GlooWallSystem } from '../combat/GlooWallSystem';
-import { BattleRoyaleMatchSystem, type MatchHUDState } from '../combat/BattleRoyaleMatchSystem';
+import { BattleRoyaleMatchSystem, type MatchHUDState, type PlayerEliminationSummary } from '../combat/BattleRoyaleMatchSystem';
+import { GameFeelAudio } from '../audio/GameFeelAudio';
 import { ArsenalSoundEngine } from '../arsenal/audio/soundEngine';
 import { PlayerAvatarSystem } from '../characters/PlayerAvatarSystem';
 import type { CharacterId } from '../characters/CharacterTypes';
@@ -88,11 +89,19 @@ export class WorldEngine {
   public readonly ballistics: BallisticPhysicsEngine;
   public readonly avatar: PlayerAvatarSystem;
   public readonly weaponAudio: ArsenalSoundEngine;
+  public readonly gameAudio: GameFeelAudio;
   public readonly glooWalls: GlooWallSystem;
   public readonly match: BattleRoyaleMatchSystem;
   public onMatchHUDUpdate?: (hud: MatchHUDState) => void;
   public onBotHitFeedback?: (impact: ProjectileImpactEvent) => void;
   public onQuickActionToast?: (msg: string) => void;
+  public onPlayerHitJuice?: (ev: { relativeBearingDeg: number; isStorm: boolean; damage: number }) => void;
+  public onPlayerFired?: (recoilStrength: number) => void;
+  public onPlayerKillJuice?: (ev: { victimName: string; headshot: boolean; streak: number }) => void;
+  public onMatchEndSequence?: (summary: PlayerEliminationSummary, isVictory: boolean, stage: 'start' | 'summary') => void;
+  private deathSlowMoTimer = 0;
+  private deathSequenceTriggered = false;
+  private deathSummaryShown = false;
   private lastCoverStreamPos = new THREE.Vector2(1e9, 1e9);
   private aerialStreamTimer = 0;
   private currentAutoLockBodyPos: THREE.Vector3 | null = null;
@@ -110,7 +119,7 @@ export class WorldEngine {
   private benchmarkResolve: ((report: BenchmarkReport) => void) | null = null;
 
   private quality: QualitySettings;
-  private mode: ExplorerMode = 'overview';
+  private mode: ExplorerMode = 'lobby';
   private rafId = 0;
   private lastTime = 0;
   private elapsed = 0;
@@ -198,6 +207,20 @@ export class WorldEngine {
     this.ballistics.setActiveWeapon('ar_viper');
 
     this.weaponAudio = new ArsenalSoundEngine();
+    this.gameAudio = new GameFeelAudio();
+    this.match.onPlayerDamaged = (ev) => {
+      if (!ev.isStorm) {
+        this.gameAudio.playPlayerHitThud();
+        this.controller.triggerCameraPunch(0.065);
+      }
+      const p = this.physics.getPlayerPosition();
+      const dx = ev.attackerX - p.x;
+      const dz = ev.attackerZ - p.z;
+      const worldAngle = Math.atan2(-dx, -dz);
+      const relRad = this.controller.getYawRad() - worldAngle;
+      const relDeg = (relRad * 180) / Math.PI;
+      this.onPlayerHitJuice?.({ relativeBearingDeg: relDeg, isStorm: ev.isStorm, damage: ev.damage });
+    };
     this.avatar = new PlayerAvatarSystem();
     this.scene.add(this.avatar.group);
     this.scene.add(this.veyraCamera.camera);
@@ -387,7 +410,9 @@ export class WorldEngine {
 
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
-    const dt = Math.min(0.1, Math.max(0.0001, rawDt));
+    const rawStepDt = Math.min(0.1, Math.max(0.0001, rawDt));
+    const isDeathSlowMo = this.deathSlowMoTimer > 0;
+    const dt = isDeathSlowMo ? rawStepDt * 0.28 : rawStepDt;
     this.elapsed += dt;
     this.perfMonitor.recordFrame(rawDt * 1000);
 
@@ -402,6 +427,30 @@ export class WorldEngine {
       }
     } else if (this.mode === 'inspect-3d') {
       this.orbitInspector.update(dt);
+    } else if (this.mode === 'lobby') {
+      const lx = 18;
+      const lz = 22;
+      const ly = this.heightmap.getHeight(lx, lz);
+      this.avatar.group.visible = true;
+      this.avatar.fpViewmodel.visible = false;
+      this.avatar.setCameraMode('third-person');
+      this.avatar.setAiming(false);
+      this.avatar.group.rotation.z = 0;
+      this.avatar.update(rawStepDt, { x: lx, y: ly, z: lz }, Math.PI, {
+        speedMetersPerSec: 0,
+        grounded: true,
+        verticalVelocity: 0,
+        crouching: false,
+        turningRate: 0
+      });
+      const orbitAngle = Math.sin(this.elapsed * 0.28) * 0.55;
+      const camDist = 3.55;
+      this.veyraCamera.camera.position.set(
+        lx + Math.sin(orbitAngle) * camDist,
+        ly + 1.55,
+        lz + Math.cos(orbitAngle) * camDist
+      );
+      this.veyraCamera.camera.lookAt(lx - 0.15, ly + 1.28, lz);
     } else {
       const orbitAngle = this.elapsed * 0.032;
       this.veyraCamera.camera.position.set(
@@ -513,7 +562,9 @@ export class WorldEngine {
 
     // Update character 3D rig, diagonal weapon hold, ADS scope zoom, Auto-Lock (Body Only) & autonomous firing
     const showAvatar = this.mode === 'first-person' && !isAerial;
-    this.avatar.group.visible = showAvatar;
+    if (this.mode !== 'lobby') {
+      this.avatar.group.visible = showAvatar;
+    }
     if (showAvatar) {
       const aiming = this.controller.isAiming();
       const firing = this.controller.isFirePressed();
@@ -557,13 +608,71 @@ export class WorldEngine {
         this.match.applyPlayerDamageToBot(botId, weaponId, hitZone, dist, this.physics, this.glooWalls)
     );
     for (let i = 0; i < impacts.length; i++) {
-      if (impacts[i].surface === 'bot_head' || impacts[i].surface === 'bot_body') {
-        this.onBotHitFeedback?.(impacts[i]);
+      const imp = impacts[i];
+      if (imp.surface === 'bot_head' || imp.surface === 'bot_body') {
+        const isHead = imp.surface === 'bot_head';
+        this.onBotHitFeedback?.(imp);
+        if (imp.killed) {
+          this.gameAudio.playKillConfirm(isHead);
+          const hudNow = this.match.getHUDState();
+          this.onPlayerKillJuice?.({
+            victimName: imp.targetBotName ?? 'Enemy',
+            headshot: isHead,
+            streak: Math.max(1, hudNow.playerKillStreak)
+          });
+        } else {
+          this.gameAudio.playHitMarker(isHead);
+        }
       }
     }
     this.glooWalls.update(dt);
     this.onCombatTelemetry?.(this.ballistics.getTelemetry());
-    this.onMatchHUDUpdate?.(this.match.getHUDState());
+    const hudState = this.match.getHUDState();
+    this.onMatchHUDUpdate?.(hudState);
+
+    // Dramatic 1.5s slow-motion elimination pull-back or Victory fanfare
+    if (hudState.phase === 'eliminated' && hudState.eliminationSummary) {
+      if (!this.deathSequenceTriggered) {
+        this.deathSequenceTriggered = true;
+        this.deathSummaryShown = false;
+        this.deathSlowMoTimer = 1.5;
+        this.controller.setAerialLocked(true);
+        this.gameAudio.playDefeatSound();
+        this.onMatchEndSequence?.(hudState.eliminationSummary, false, 'start');
+      }
+      if (this.deathSlowMoTimer > 0) {
+        this.deathSlowMoTimer = Math.max(0, this.deathSlowMoTimer - rawStepDt);
+        const prog = 1 - this.deathSlowMoTimer / 1.5;
+        this.avatar.group.rotation.z = Math.min(Math.PI * 0.48, prog * 2.2);
+        this.controller.setDeathPullbackCamera(this.controller.getFeetPosition(), prog);
+      } else if (!this.deathSummaryShown) {
+        this.deathSummaryShown = true;
+        this.onMatchEndSequence?.(hudState.eliminationSummary, false, 'summary');
+      }
+    } else if (hudState.phase === 'victory' && hudState.eliminationSummary && !this.deathSequenceTriggered) {
+      this.deathSequenceTriggered = true;
+      this.deathSummaryShown = true;
+      this.gameAudio.playVictoryFanfare();
+      this.onMatchEndSequence?.(hudState.eliminationSummary, true, 'summary');
+    }
+
+    // Update dynamic audio atmosphere (lobby music, plane roar, skydiving wind, final 10 tension, low-HP heartbeat)
+    const mood =
+      this.mode === 'lobby'
+        ? 'lobby'
+        : hudState.phase === 'plane_drop'
+        ? 'plane'
+        : hudState.phase === 'skydiving'
+        ? 'skydive'
+        : hudState.phase === 'eliminated'
+        ? 'dead'
+        : hudState.phase === 'active' && hudState.aliveCount <= 10
+        ? 'final10'
+        : hudState.phase === 'active'
+        ? 'combat'
+        : 'silent';
+    this.gameAudio.setMood(mood);
+    this.gameAudio.update(rawStepDt, hudState.playerHp, hudState.phase === 'active');
     this.waterSystem.update(
       this.elapsed,
       this.lighting.sunDirection,
@@ -671,6 +780,9 @@ export class WorldEngine {
     if (res.fired && res.weapon) {
       this.avatar.triggerFire(res.recoilKick);
       this.controller.applyRecoilKick(res.recoilKick);
+      const heavy = res.weapon.category === 'Sniper' || res.weapon.category === 'Shotgun' || res.weapon.category === 'LMG';
+      this.controller.triggerCameraPunch(heavy ? 0.042 : 0.014);
+      this.onPlayerFired?.(heavy ? 1.5 : 0.9);
       void this.weaponAudio.playEvent(res.weapon, 'fire', { environment: 'outdoor', distanceMeters: 0, occluded: false, suppressed: false, material: 'concrete' });
       return true;
     }
@@ -702,6 +814,10 @@ export class WorldEngine {
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    this.deathSlowMoTimer = 0;
+    this.deathSequenceTriggered = false;
+    this.deathSummaryShown = false;
+    this.avatar.group.rotation.z = 0;
     this.setMode('first-person');
     this.controller.setAerialLocked(true);
     this.match.startMatch(this.physics, this.glooWalls);
@@ -736,6 +852,8 @@ export class WorldEngine {
     if (!this.match.consumePlayerGlooWall()) return false;
     const pos = this.physics.getPlayerPosition();
     this.glooWalls.deploySmartWall('player', pos.x, pos.z, this.controller.getYawRad(), this.physics, 3.0);
+    this.gameAudio.playGlooWallDeploy();
+    this.controller.triggerCameraPunch(0.025);
     this.onMatchHUDUpdate?.(this.match.getHUDState());
     return true;
   }
@@ -759,6 +877,7 @@ export class WorldEngine {
     this.glooWalls.dispose();
     this.match.dispose();
     this.avatar.dispose();
+    this.gameAudio.dispose();
     this.weatherSystem.dispose();
     this.regionSystem.dispose();
     this.lighting.dispose();

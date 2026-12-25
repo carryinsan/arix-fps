@@ -10,7 +10,7 @@ import {
 import type { MatchHUDState } from '../combat/BattleRoyaleMatchSystem';
 
 /**
- * VEYRA V7.0.0 — Clean Unobstructed Battle Royale Tactical HUD:
+ * VEYRA V8.0.0 — Clean Unobstructed Battle Royale Tactical HUD:
  * - Minimap sits cleanly in top-left with ZERO overlapping bars
  * - Bottom-right Inventory strip (`barEl`) hidden during gameplay (user opens bag with [I])
  * - Compact bottom-right Combat Pill: HP 200/200, Ammo & Scope, Smart Gloo Wall [F] (5/5 G), Smart [Q] Heal (Inhaler/Medkit)
@@ -94,7 +94,7 @@ export class ArsenalOverlay {
     this.combatEl = document.createElement('div');
     this.combatEl.style.cssText =
       'position:fixed;bottom:14px;right:14px;z-index:44;display:flex;gap:8px;align-items:center;' +
-      'background:rgba(10,15,24,0.9);border:1px solid rgba(56,189,248,0.35);border-radius:10px;' +
+      'background:rgba(10,15,24,0.9);border:1px solid rgba(245,158,11,0.42);border-radius:10px;' +
       'padding:7px 12px;color:#e2e8f0;font:600 12px/1.3 system-ui,sans-serif;backdrop-filter:blur(6px);';
     document.body.appendChild(this.combatEl);
 
@@ -181,6 +181,17 @@ export class ArsenalOverlay {
     this.setDrawerOpen(!this.drawerOpen);
   }
 
+  public setGameplayHudVisible(visible: boolean): void {
+    this.topRightEl.style.display = visible ? 'flex' : 'none';
+    this.combatEl.style.display = visible ? 'flex' : 'none';
+    if (!visible) {
+      this.zoneWarningEl.style.display = 'none';
+      this.planeBannerEl.style.display = 'none';
+      this.promptEl.style.display = 'none';
+      this.scopeEl.style.display = 'none';
+    }
+  }
+
   public setDrawerOpen(open: boolean): void {
     this.drawerOpen = open;
     this.modalEl.style.display = open ? 'block' : 'none';
@@ -218,7 +229,6 @@ export class ArsenalOverlay {
   }
 
   public updateMatchHUD(hud: MatchHUDState): void {
-    const prevPhase = this.lastMatch?.phase;
     this.lastMatch = hud;
 
     const topHash = `${hud.phase}|${hud.aliveCount}/${hud.totalPlayers}|${hud.playerKills}|${hud.safeZonePhase}|${Math.round(hud.safeZoneRadius)}|${hud.killFeed[0]?.text ?? ''}`;
@@ -256,10 +266,7 @@ export class ArsenalOverlay {
       this.planeBannerEl.style.display = 'none';
     }
 
-    // Automatically pop leaderboard on match end
-    if ((hud.phase === 'victory' || hud.phase === 'eliminated') && prevPhase !== hud.phase) {
-      this.setLeaderboardOpen(true);
-    }
+    // Match end now triggers the dramatic V8.0.0 slow-mo & Match Summary card (GameFeelOverlay); [Tab] remains available
   }
 
   public updateCombatTelemetry(tel: WeaponCombatTelemetry): void {
@@ -334,7 +341,9 @@ export class ArsenalOverlay {
     const t = this.lastCombat ?? this.engine.ballistics.getTelemetry();
     const m = this.lastMatch ?? this.engine.match.getHUDState();
     const hpPct = Math.max(0, Math.min(100, Math.round((m.playerHp / m.playerMaxHp) * 100)));
-    const hpColor = hpPct > 50 ? '#22c55e' : hpPct > 25 ? '#f59e0b' : '#ef4444';
+    const hpColor = hpPct > 50 ? '#22c55e' : hpPct > 25 ? '#facc15' : '#ef4444';
+    const hpGlow = hpPct > 50 ? '0 0 10px rgba(34,197,94,0.65)' : hpPct > 25 ? '0 0 10px rgba(250,204,21,0.75)' : '0 0 14px rgba(239,68,68,0.95)';
+    const hpPulseClass = hpPct <= 25 ? 'veyra-hp-critical' : '';
     const ammoText = t.reloading
       ? '<span style="color:#f59e0b;">RELOADING...</span>'
       : `<span style="color:#38bdf8;font-size:14px;">${t.magAmmo}</span><span style="color:#64748b;">/${t.magCapacity}</span>`;
@@ -348,7 +357,7 @@ export class ArsenalOverlay {
       <div style="display:flex;gap:10px;align-items:center;">
         <div style="min-width:90px;">
           <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;"><span>HP</span><strong style="color:${hpColor};">${m.playerHp}/${m.playerMaxHp}</strong></div>
-          <div style="height:6px;background:rgba(148,163,184,0.2);border-radius:4px;overflow:hidden;margin-top:2px;"><div style="width:${hpPct}%;height:100%;background:${hpColor};"></div></div>
+          <div style="height:6px;background:rgba(148,163,184,0.2);border-radius:4px;overflow:hidden;margin-top:2px;"><div class="${hpPulseClass}" style="width:${hpPct}%;height:100%;background:${hpColor};box-shadow:${hpGlow};transition:width 0.14s ease-out;"></div></div>
         </div>
         <div style="width:1px;height:22px;background:rgba(148,163,184,0.25)"></div>
         <div><span style="color:#94a3b8;font-size:10px;">${t.category ?? 'NONE'} &bull; ${t.scopeZoom}x</span><div>${ammoText}</div></div>
@@ -465,7 +474,7 @@ export class ArsenalOverlay {
     this.modalEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
         <div>
-          <h2 style="margin:0;font-size:18px;">VEYRA V7.0 — 200P Battle Royale Roster, Arsenal &amp; Ground Loot</h2>
+          <h2 style="margin:0;font-size:18px;">VEYRA V8.0 — 200P Battle Royale Roster, Arsenal &amp; Ground Loot</h2>
           <div style="font-size:12px;color:#94a3b8;">HP ${m.playerHp}/200 &bull; Gloo: ${m.playerGlooWalls}/${m.playerGlooMax} &bull; [Q] Inhalers: ${m.inhalersLeft} / Medkits: ${m.medkitsLeft} &bull; Pack ${cap.usedUnits}/${cap.maxUnits} &bull; Pickups ${collectedCount}/${summary.totalSpawns}</div>
         </div>
         <div style="display:flex;gap:8px;">

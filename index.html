@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>VEYRA V7.0 — 200-Player Advancing Safe Zone Battle Royale</title>
+    <title>VEYRA V8.0 — Game Feel &amp; Vibe Edition (200P Battle Royale)</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   </head>
   <body>
@@ -13,42 +13,69 @@
     <!-- Loading Overlay -->
     <div id="loading-overlay">
       <div class="loading-box">
-        <div class="brand-kicker">BATTLE ROYALE EDITION · VERSION 7.0</div>
+        <div class="brand-kicker" style="color:#fbbf24;">GAME FEEL &amp; VIBE EDITION · VERSION 8.0</div>
         <h1 class="brand-title">VEYRA ISLAND</h1>
-        <p class="brand-sub">5 × 5 km · 200 Players · Advancing Safe Zone · Smart Gloo &amp; [Q] Heal · Rapier 3D</p>
+        <p class="brand-sub">200-Player Battle Royale · Golden Hour · Live 3D Lobby · Advancing Safe Zone</p>
         <div class="progress-track">
           <div id="loading-bar" class="progress-fill"></div>
         </div>
-        <div id="loading-status" class="loading-status">Initializing world systems...</div>
+        <div id="loading-status" class="loading-status">Entering VEYRA Island...</div>
       </div>
     </div>
 
-    <!-- Top Navigation Bar -->
-    <header id="top-bar">
+    <!-- Real 3D Lobby Screen Overlay (Opens Straight on Launch!) -->
+    <section id="lobby-layer" class="lobby-layer">
+      <div class="lobby-top">
+        <div class="lobby-brand">
+          <div class="lobby-kicker">200-PLAYER OFFLINE BATTLE ROYALE</div>
+          <h1 class="lobby-title">VEYRA <span style="color:#fbbf24;">V8.0</span></h1>
+        </div>
+        <div class="lobby-top-actions">
+          <button id="btn-lobby-mute" class="lobby-icon-btn" title="Toggle Music &amp; Sound">🔊 Sound ON</button>
+          <button id="btn-lobby-map" class="lobby-icon-btn" title="View 2D Tactical Island Map">🗺 Island Map</button>
+          <button id="btn-lobby-settings" class="lobby-icon-btn" title="Settings &amp; Graphics">⚙ Settings</button>
+        </div>
+      </div>
+
+      <div class="lobby-bottom">
+        <div class="lobby-char-panel">
+          <div class="lobby-char-label">SELECT OPERATOR (LIVE 3D PREVIEW)</div>
+          <div id="lobby-char-strip" class="lobby-char-strip"></div>
+        </div>
+        <div class="lobby-play-wrap">
+          <button id="btn-lobby-play" class="lobby-play-btn">✈ PLAY BATTLE ROYALE</button>
+          <div class="lobby-play-sub">200 Players · Advancing Safe Zone · Smart Gloo [F] · Smart Heal [Q]</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Top Navigation Bar (Hidden during 3D Lobby for clean game vibe) -->
+    <header id="top-bar" class="hidden">
       <div class="top-brand">
-        <span class="brand-dot"></span>
+        <span class="brand-dot" style="background:#fbbf24;box-shadow:0 0 10px #f59e0b;"></span>
         <div>
-          <div class="top-title">VEYRA V7.0</div>
+          <div class="top-title">VEYRA V8.0</div>
           <div class="top-meta">200P BATTLE ROYALE · SAFE ZONE · 200 HP</div>
         </div>
       </div>
 
       <div class="mode-switcher" role="tablist">
-        <button id="btn-mode-overview" class="mode-btn active" role="tab">2D Overview</button>
-        <button id="btn-mode-inspect" class="mode-btn" role="tab">3D Inspection</button>
-        <button id="btn-mode-fp" class="mode-btn" role="tab">Explore 3D</button>
-        <button id="btn-play-match" class="mode-btn" style="background:#dc2626;color:#fff;font-weight:800;" role="tab">✈ PLAY MATCH (200P)</button>
+        <button id="btn-mode-lobby" class="mode-btn" role="tab">3D Lobby</button>
+        <button id="btn-mode-overview" class="mode-btn" role="tab">2D Map</button>
+        <button id="btn-mode-inspect" class="mode-btn" role="tab">3D Inspect</button>
+        <button id="btn-mode-fp" class="mode-btn" role="tab">Free Roam</button>
+        <button id="btn-play-match" class="mode-btn" style="background:linear-gradient(135deg,#f59e0b,#dc2626);color:#fff;font-weight:800;" role="tab">✈ PLAY MATCH (200P)</button>
       </div>
 
       <div class="top-actions">
-        <button id="btn-debug" class="btn-ghost" title="Toggle Telemetry & GPU Benchmark (F3)">FPS / Debug</button>
-        <button id="btn-settings" class="btn-ghost" title="Graphics & Weather Settings">Settings</button>
-        <button id="btn-fullscreen" class="btn-ghost" title="Toggle Fullscreen">Fullscreen</button>
+        <button id="btn-mute-audio" class="btn-ghost" title="Mute / Unmute Sound &amp; Music">🔊</button>
+        <button id="btn-settings" class="btn-ghost" title="Game, Audio, Graphics &amp; Dev Settings">⚙ Settings</button>
+        <button id="btn-fullscreen" class="btn-ghost" title="Toggle Fullscreen">⛶</button>
       </div>
     </header>
 
     <!-- Mode A: Full Island 2D Overview Interface -->
-    <section id="overview-layer">
+    <section id="overview-layer" class="hidden">
       <div class="overview-map-stage">
         <canvas id="overview-canvas"></canvas>
 
@@ -111,7 +138,7 @@
       <div id="inspect-coords" class="inspect-coords">X 0m • Y 0m • Z 0m · Meridian Basin</div>
     </section>
 
-    <!-- Mode B: First-Person Exploration HUD -->
+    <!-- Mode B: First-Person Exploration / Battle Royale HUD -->
     <section id="fp-hud" class="hidden">
       <div class="hud-top-center">
         <div id="hud-compass" class="hud-compass">N 000°</div>
@@ -131,19 +158,17 @@
         <canvas id="minimap-canvas" width="184" height="184"></canvas>
       </div>
 
-      <div class="crosshair" aria-hidden="true"></div>
-
       <div id="pointer-lock-prompt" class="lock-prompt">
         <div class="lock-card">
-          <h3>Battle Royale Exploration Active</h3>
-          <p>Click to lock mouse look and play VEYRA V7.0 with 200 players and advancing Safe Zone.</p>
-          <button id="btn-enter-lock" class="btn-primary">Click to Look Around</button>
-          <button id="btn-back-overview" class="btn-ghost">Return to 2D Overview (M)</button>
+          <h3>Battle Royale Active</h3>
+          <p>Click to lock mouse look and jump into VEYRA V8.0.</p>
+          <button id="btn-enter-lock" class="btn-primary">Click to Aim &amp; Play</button>
+          <button id="btn-back-overview" class="btn-ghost">Return to 3D Lobby</button>
         </div>
       </div>
     </section>
 
-    <!-- Telemetry / Debug Panel -->
+    <!-- Telemetry / Debug Panel (Hidden by default; toggle inside Settings) -->
     <aside id="debug-panel" class="debug-panel hidden"></aside>
 
     <!-- Settings Modal -->

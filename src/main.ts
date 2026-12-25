@@ -10,6 +10,9 @@ import { SettingsPanel } from './ui/Settings';
 import { ExplorerHUD } from './ui/HUD';
 import { DebugPanel } from './ui/DebugPanel';
 import { ArsenalOverlay } from './ui/ArsenalOverlay';
+import { GameFeelOverlay } from './ui/GameFeelOverlay';
+import { CHARACTER_REGISTRY } from './characters/CharacterRegistry';
+import type { CharacterId } from './characters/CharacterTypes';
 import { POI_DATA, type POIDefinition } from './world/locations/poi.data';
 import type { ExplorerMode } from './config/world.config';
 
@@ -19,9 +22,12 @@ async function bootstrap(): Promise<void> {
   const loadingBar = document.getElementById('loading-bar')!;
   const loadingStatus = document.getElementById('loading-status')!;
 
+  const topBar = document.getElementById('top-bar')!;
+  const lobbyLayer = document.getElementById('lobby-layer')!;
   const overviewLayer = document.getElementById('overview-layer')!;
   const inspectLayer = document.getElementById('inspect-layer')!;
   const fpHudLayer = document.getElementById('fp-hud')!;
+  const btnModeLobby = document.getElementById('btn-mode-lobby')!;
   const btnModeOverview = document.getElementById('btn-mode-overview')!;
   const btnModeInspect = document.getElementById('btn-mode-inspect')!;
   const btnModeFp = document.getElementById('btn-mode-fp')!;
@@ -33,7 +39,7 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = label;
   };
 
-  setProgress(8, 'Constructing 5 × 5 km VEYRA V7.0 200-Player Battle Royale...');
+  setProgress(10, 'Preparing golden-hour VEYRA V8.0 3D Lobby & 200P Battle Royale...');
 
   let hud: ExplorerHUD | null = null;
 
@@ -41,32 +47,131 @@ async function bootstrap(): Promise<void> {
     hud?.setPointerLocked(locked);
   });
 
-  setProgress(15, 'Baking topographic elevation contours & region map...');
+  // Unlock procedural Web Audio smoothly on first user interaction
+  const unlockAudioOnce = () => {
+    engine.gameAudio.unlock();
+  };
+  window.addEventListener('pointerdown', unlockAudioOnce, { once: true });
+  window.addEventListener('keydown', unlockAudioOnce, { once: true });
+
+  setProgress(18, 'Baking topographic elevation contours & tactical radar...');
   const arsenalOverlay = new ArsenalOverlay(engine);
+  const gameFeel = new GameFeelOverlay();
+
+  let lastHudTickMs = performance.now();
+  let overlayElapsed = 0;
+
   engine.onNearbyLootChange = (nearest) => arsenalOverlay.updateNearbyPrompt(nearest);
   engine.onCombatTelemetry = (tel) => arsenalOverlay.updateCombatTelemetry(tel);
-  engine.onMatchHUDUpdate = (hudState) => arsenalOverlay.updateMatchHUD(hudState);
-  engine.onBotHitFeedback = (impact) => arsenalOverlay.showBotHitPopup(impact);
+  engine.onMatchHUDUpdate = (hudState) => {
+    arsenalOverlay.updateMatchHUD(hudState);
+    const nowMs = performance.now();
+    const dt = Math.min(0.1, Math.max(0.001, (nowMs - lastHudTickMs) / 1000));
+    lastHudTickMs = nowMs;
+    overlayElapsed += dt;
+    gameFeel.update(dt, overlayElapsed, hudState);
+  };
+  engine.onBotHitFeedback = (impact) => {
+    arsenalOverlay.showBotHitPopup(impact);
+    if (impact.killed) {
+      gameFeel.triggerHitMarker('kill');
+    } else if (impact.surface === 'bot_head') {
+      gameFeel.triggerHitMarker('headshot');
+    } else {
+      gameFeel.triggerHitMarker('body');
+    }
+  };
+  engine.onPlayerHitJuice = (ev) => {
+    gameFeel.triggerIncomingHit(ev.relativeBearingDeg, ev.isStorm);
+  };
+  engine.onPlayerFired = (recoil) => {
+    gameFeel.triggerFireBloom(recoil);
+  };
+  engine.onPlayerKillJuice = (ev) => {
+    gameFeel.triggerKillBadge(ev.victimName, ev.headshot, ev.streak);
+  };
+  engine.onMatchEndSequence = (summary, isVictory, stage) => {
+    if (stage === 'start') {
+      gameFeel.setDeathFade(true);
+    } else {
+      gameFeel.showMatchSummary(summary, isVictory);
+    }
+  };
   engine.onQuickActionToast = (msg) => arsenalOverlay.showToast(msg);
-  const baseMapCanvas = renderTopographicBaseCanvas(engine.heightmap, 640);
 
+  const baseMapCanvas = renderTopographicBaseCanvas(engine.heightmap, 640);
   let selectedPoi: POIDefinition = POI_DATA[8]; // Meridian City showcase default
 
   const switchToMode = (mode: ExplorerMode) => {
     engine.setMode(mode);
+    const isLobby = mode === 'lobby';
+    lobbyLayer.classList.toggle('hidden', !isLobby);
+    topBar.classList.toggle('hidden', isLobby);
     overviewLayer.classList.toggle('hidden', mode !== 'overview');
     inspectLayer.classList.toggle('hidden', mode !== 'inspect-3d');
     fpHudLayer.classList.toggle('hidden', mode !== 'first-person');
 
+    btnModeLobby.classList.toggle('active', isLobby);
     btnModeOverview.classList.toggle('active', mode === 'overview');
     btnModeInspect.classList.toggle('active', mode === 'inspect-3d');
     btnModeFp.classList.toggle('active', mode === 'first-person');
 
+    arsenalOverlay.setGameplayHudVisible(mode === 'first-person');
+    gameFeel.setGameplayCrosshairVisible(mode === 'first-person');
     overview.setVisible(mode === 'overview');
     if (mode === 'first-person') {
       hud?.setPointerLocked(engine.controller.isPointerLocked());
     }
   };
+
+  const launchBattleRoyale = () => {
+    engine.gameAudio.unlock();
+    gameFeel.hideMatchSummary();
+    switchToMode('first-person');
+    engine.startBattleRoyaleMatch();
+    arsenalOverlay.showToast('200P Battle Royale Launched! Press ANY KEY to jump from the plane!');
+  };
+
+  gameFeel.onPlayAgain = launchBattleRoyale;
+  gameFeel.onBackToLobby = () => switchToMode('lobby');
+
+  // Populate 3D Lobby Switch Character Strip
+  const lobbyCharStrip = document.getElementById('lobby-char-strip')!;
+  const renderLobbyCharacters = (activeId: CharacterId) => {
+    lobbyCharStrip.innerHTML = CHARACTER_REGISTRY.map((c) => {
+      const isAct = c.id === activeId;
+      return `<button class="lobby-char-chip ${isAct ? 'active' : ''}" data-lobby-char="${c.id}">
+        <span class="lobby-char-name">${c.name}</span>
+        <span class="lobby-char-role">${c.gender === 'female' ? 'F' : 'M'} · ${c.role}</span>
+      </button>`;
+    }).join('');
+    lobbyCharStrip.querySelectorAll<HTMLButtonElement>('[data-lobby-char]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        engine.gameAudio.unlock();
+        const cid = btn.dataset.lobbyChar as CharacterId;
+        void engine.selectPlayableCharacter(cid).then(() => {
+          renderLobbyCharacters(cid);
+        });
+      });
+    });
+  };
+  renderLobbyCharacters('aryan');
+
+  // Mute Audio toggle synced across Lobby & Top Bar
+  const btnLobbyMute = document.getElementById('btn-lobby-mute')!;
+  const btnTopMute = document.getElementById('btn-mute-audio')!;
+  const syncMuteButtons = () => {
+    const m = engine.gameAudio.isMuted();
+    btnLobbyMute.textContent = m ? '🔇 Sound OFF' : '🔊 Sound ON';
+    btnTopMute.textContent = m ? '🔇' : '🔊';
+  };
+  const toggleMute = () => {
+    engine.gameAudio.toggleMute();
+    if (!engine.gameAudio.isMuted()) engine.gameAudio.unlock();
+    syncMuteButtons();
+  };
+  btnLobbyMute.addEventListener('click', toggleMute);
+  btnTopMute.addEventListener('click', toggleMute);
 
   const enterPoiIn3D = (poi: POIDefinition) => {
     selectedPoi = poi;
@@ -131,7 +236,6 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  // Wire 3D Inspection World Layer Toggles
   inspectLayer.querySelectorAll<HTMLInputElement>('input[data-layer]').forEach((chk) => {
     chk.addEventListener('change', () => {
       const key = chk.dataset.layer as WorldLayerKey;
@@ -171,11 +275,11 @@ async function bootstrap(): Promise<void> {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'veyra-v7.0-gpu-report.json';
+      a.download = 'veyra-v8.0-gpu-report.json';
       a.click();
       URL.revokeObjectURL(url);
     } catch {
-      // Headless environments may block programmatic downloads; report is still returned.
+      // Headless environments may block programmatic downloads
     }
     return report;
   };
@@ -191,20 +295,22 @@ async function bootstrap(): Promise<void> {
     onFovChange: (fov) => engine.setFov(fov),
     onSensitivityChange: (mult) => engine.controller.setSensitivity(mult),
     onAudioToggle: (enabled) => engine.setAmbientAudio(enabled),
-    onAutoLockToggle: (enabled) => engine.setAutoLockBody(enabled)
+    onAutoLockToggle: (enabled) => engine.setAutoLockBody(enabled),
+    onToggleDebugPanel: () => debugPanel.toggle()
   });
 
+  // Wire Lobby & Top Bar buttons
+  document.getElementById('btn-lobby-play')?.addEventListener('click', launchBattleRoyale);
+  document.getElementById('btn-lobby-map')?.addEventListener('click', () => switchToMode('overview'));
+  document.getElementById('btn-lobby-settings')?.addEventListener('click', () => settings.toggle());
+
+  btnModeLobby.addEventListener('click', () => switchToMode('lobby'));
   btnModeOverview.addEventListener('click', () => switchToMode('overview'));
   btnModeInspect.addEventListener('click', () => {
     engine.inspectPOIIn3D(selectedPoi);
     switchToMode('inspect-3d');
   });
-  document.getElementById('btn-play-match')?.addEventListener('click', () => {
-    switchToMode('first-person');
-    engine.startBattleRoyaleMatch();
-    arsenalOverlay.showToast('200P Offline Match Launched! Press ANY KEY to jump from the plane!');
-  });
-
+  document.getElementById('btn-play-match')?.addEventListener('click', launchBattleRoyale);
   btnModeFp.addEventListener('click', () => {
     if (engine.getMode() !== 'first-person') {
       enterPoiIn3D(selectedPoi);
@@ -214,13 +320,12 @@ async function bootstrap(): Promise<void> {
   document.getElementById('btn-zoom-in')?.addEventListener('click', () => overview.zoomBy(1.25));
   document.getElementById('btn-zoom-out')?.addEventListener('click', () => overview.zoomBy(0.8));
   document.getElementById('btn-zoom-reset')?.addEventListener('click', () => overview.resetView());
-  document.getElementById('btn-debug')?.addEventListener('click', () => debugPanel.toggle());
   document.getElementById('btn-settings')?.addEventListener('click', () => settings.toggle());
   document.getElementById('btn-enter-lock')?.addEventListener('click', () => {
     engine.controller.requestPointerLock();
   });
   document.getElementById('btn-back-overview')?.addEventListener('click', () => {
-    switchToMode('overview');
+    switchToMode('lobby');
   });
 
   document.getElementById('btn-fullscreen')?.addEventListener('click', () => {
@@ -266,12 +371,13 @@ async function bootstrap(): Promise<void> {
   });
 
   await engine.init(setProgress);
+  // Launch directly into the Real 3D Golden-Hour Lobby Screen!
+  switchToMode('lobby');
 
   loadingOverlay.classList.add('fade-out');
   loadingOverlay.classList.add('hidden');
   setTimeout(() => loadingOverlay.remove(), 500);
 
-  // Expose browser QA hook for automated Playwright visual regression & GPU benchmarking
   (window as unknown as { __VEYRA_QA__?: unknown }).__VEYRA_QA__ = {
     inspectPOI: (poiId: string) => {
       const found = POI_DATA.find((p) => p.id === poiId);
@@ -287,7 +393,7 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((err) => {
-  console.error('VEYRA V7.0 initialization failed:', err);
+  console.error('VEYRA V8.0 initialization failed:', err);
   const status = document.getElementById('loading-status');
   if (status) {
     status.textContent = `Initialization error: ${err instanceof Error ? err.message : String(err)}`;

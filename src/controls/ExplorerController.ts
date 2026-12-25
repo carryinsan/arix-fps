@@ -34,6 +34,8 @@ export class ExplorerController {
   private autoLockBody = false;
   private currentScopeZoom = 1;
   private aerialLocked = false;
+  private shakeIntensity = 0;
+  private punchPitch = 0;
 
   private readonly keys = new Set<string>();
   private readonly onPointerLockChangeCb?: (locked: boolean) => void;
@@ -137,11 +139,36 @@ export class ExplorerController {
     return this.sensitivity * mult;
   }
 
+  public isSprinting(): boolean {
+    return this.active && !this.crouching && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && this.horizontalSpeed > 4.2;
+  }
+
+  public triggerCameraPunch(intensity: number): void {
+    this.shakeIntensity = Math.min(0.18, this.shakeIntensity + intensity);
+    this.punchPitch = Math.min(0.14, this.punchPitch + intensity * 0.55);
+  }
+
+  public setDeathPullbackCamera(feetPos: { x: number; y: number; z: number }, progress01: number): void {
+    const t = Math.max(0, Math.min(1, progress01));
+    const dist = 3.2 + t * 6.5;
+    const height = 1.6 + t * 3.8;
+    const angle = this.yaw + t * 0.9;
+    this.camera.position.set(
+      feetPos.x + Math.sin(angle) * dist,
+      feetPos.y + height,
+      feetPos.z + Math.cos(angle) * dist
+    );
+    this.camera.lookAt(feetPos.x, feetPos.y + 0.65, feetPos.z);
+  }
+
   public updateScopeZoom(dt: number, scopeZoom: number): void {
     this.currentScopeZoom = Math.max(1, scopeZoom);
+    this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 0.45);
+    this.punchPitch = Math.max(0, this.punchPitch - dt * 0.55);
+    const sprintFovBonus = !this.aimHeld && this.isSprinting() ? 6.0 : 0;
     const targetFov = this.aimHeld
       ? Math.max(9, scopeZoom <= 1 ? this.baseFov * 0.82 : this.baseFov / scopeZoom)
-      : this.baseFov;
+      : this.baseFov + sprintFovBonus;
     const next = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 14));
     if (Math.abs(next - this.camera.fov) > 0.05) {
       this.camera.fov = next;
@@ -165,7 +192,9 @@ export class ExplorerController {
     const blend = Math.min(1, dt * 18);
     this.yaw += dYaw * blend;
     this.pitch = THREE.MathUtils.lerp(this.pitch, Math.max(-Math.PI * 0.44, Math.min(Math.PI * 0.44, targetPitch)), blend);
-    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    const sX = (Math.random() - 0.5) * this.shakeIntensity;
+    const sZ = (Math.random() - 0.5) * this.shakeIntensity * 0.65;
+    this.camera.rotation.set(this.pitch + this.punchPitch + sX, this.yaw, sZ, 'YXZ');
   }
 
   public getSteerInput(): { forward: number; right: number; yaw: number } {
@@ -317,7 +346,9 @@ export class ExplorerController {
 
     if (this.cameraMode === 'first-person') {
       this.camera.position.set(pos.x, pos.y + eyeOffset, pos.z);
-      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+      const sX = (Math.random() - 0.5) * this.shakeIntensity;
+      const sZ = (Math.random() - 0.5) * this.shakeIntensity * 0.65;
+      this.camera.rotation.set(this.pitch + this.punchPitch + sX, this.yaw, sZ, 'YXZ');
       return;
     }
 
@@ -337,7 +368,9 @@ export class ExplorerController {
     const safeCamY = Math.max(desiredY, floorY + 0.42);
 
     this.camera.position.set(camX, safeCamY, camZ);
-    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    const sX = (Math.random() - 0.5) * this.shakeIntensity;
+    const sZ = (Math.random() - 0.5) * this.shakeIntensity * 0.65;
+    this.camera.rotation.set(this.pitch + this.punchPitch + sX, this.yaw, sZ, 'YXZ');
   }
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {

@@ -9,6 +9,8 @@ export interface SettingsCallbacks {
   onSensitivityChange: (mult: number) => void;
   onAudioToggle: (enabled: boolean) => void;
   onAutoLockToggle: (enabled: boolean) => void;
+  onToggleDebugPanel?: () => void;
+  onMusicMuteToggle?: (muted: boolean) => void;
 }
 
 /**
@@ -39,7 +41,7 @@ export class SettingsPanel {
     this.modalEl.innerHTML = `
       <div class="settings-card">
         <div class="settings-head">
-          <h3>VEYRA V6.0 Combat, Graphics &amp; World Settings</h3>
+          <h3>VEYRA V8.0 — Game, Audio &amp; Graphics Settings</h3>
           <button id="settings-close" class="btn-icon" aria-label="Close">✕</button>
         </div>
 
@@ -63,8 +65,8 @@ export class SettingsPanel {
         </div>
 
         <div class="setting-row">
-          <label>Time of Day: <strong id="tod-val">10:30</strong></label>
-          <input id="tod-slider" type="range" min="0" max="24" step="0.25" value="10.5" />
+          <label>Time of Day: <strong id="tod-val">16:48 (Golden Hour)</strong></label>
+          <input id="tod-slider" type="range" min="0" max="24" step="0.25" value="16.8" />
           <div class="preset-group">
             <button class="tod-quick" data-h="6.5">Dawn</button>
             <button class="tod-quick" data-h="12.0">Noon</button>
@@ -91,6 +93,11 @@ export class SettingsPanel {
         <div class="setting-row setting-toggle">
           <label for="audio-toggle">Procedural Regional Ambience (Wind / Surf)</label>
           <input id="audio-toggle" type="checkbox" />
+        </div>
+
+        <div class="setting-row" style="border-top:1px solid rgba(148,163,184,0.2);padding-top:10px;margin-top:8px;">
+          <label style="color:#94a3b8;font-size:11px;">Developer &amp; Diagnostics (Hidden from Main HUD)</label>
+          <button id="settings-toggle-debug" class="preset-btn" style="width:100%;margin-top:4px;">Toggle FPS / Telemetry &amp; GPU Benchmark</button>
         </div>
       </div>
     `;
@@ -156,6 +163,10 @@ export class SettingsPanel {
     const audioToggle = this.modalEl.querySelector('#audio-toggle') as HTMLInputElement;
     audioToggle.addEventListener('change', () => {
       this.callbacks.onAudioToggle(audioToggle.checked);
+    });
+
+    this.modalEl.querySelector('#settings-toggle-debug')?.addEventListener('click', () => {
+      this.callbacks.onToggleDebugPanel?.();
     });
   }
 }

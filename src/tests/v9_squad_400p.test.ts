@@ -178,4 +178,59 @@ describe('VEYRA V9.0 — 400-Player Squad Battle Royale, 3-Tier LOD, 48-Rig Pool
     glooWalls.dispose();
     physics.dispose();
   });
+
+  it('enforces slow Safe Zone shrink for 60s then 60s full hold, lower storm DPS, and real Safe Zone deaths for Far-LOD bots', async () => {
+    const heightmap = new VeyraHeightmap();
+    const physics = new PhysicsWorld(heightmap);
+    await physics.init();
+    const glooWalls = new GlooWallSystem();
+    const match = new BattleRoyaleMatchSystem();
+
+    match.startMatch(physics, glooWalls, 9101);
+    match.jumpFromPlane();
+    for (let i = 0; i < 400; i++) {
+      const step = match.update(0.08, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+      if (step.landedPos) break;
+    }
+
+    const startHud = match.getHUDState();
+    expect(startHud.safeZoneState).toBe('advancing');
+    expect(startHud.zoneDamagePerSec).toBeLessThanOrEqual(1.5);
+    const r0 = startHud.safeZoneRadius;
+
+    // Advance 61s -> zone shrinks slowly (~4.2 m/s), then switches to 'holding' for 60s!
+    for (let i = 0; i < 61; i++) {
+      match.update(1.0, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+    }
+    const holdStartHud = match.getHUDState();
+    expect(holdStartHud.safeZoneState).toBe('holding');
+    expect(holdStartHud.safeZoneRadius).toBeLessThan(r0);
+    expect(r0 - holdStartHud.safeZoneRadius).toBeLessThan(300); // Slow shrink (<= 5 m/s)
+
+    // Hold for 50s -> radius MUST remain completely stopped!
+    const rHold = holdStartHud.safeZoneRadius;
+    for (let i = 0; i < 50; i++) {
+      match.update(1.0, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+    }
+    expect(match.getHUDState().safeZoneState).toBe('holding');
+    expect(match.getHUDState().safeZoneRadius).toBe(rHold);
+
+    // Find any real Far-LOD enemy bot outside the Safe Zone (> 400m from player, outside zone radius), set low HP -> MUST die to Safe Zone Storm!
+    const zcx = holdStartHud.safeZoneCenterX;
+    const zcz = holdStartHud.safeZoneCenterZ;
+    const outsideFarBot = match.getBots().find(
+      (b) => !b.isTeammate && b.alive && Math.hypot(b.x, b.z) > 450 && Math.hypot(b.x - zcx, b.z - zcz) > rHold + 40
+    )!;
+    expect(outsideFarBot).toBeDefined();
+    outsideFarBot.hp = 4;
+    for (let i = 0; i < 15; i++) {
+      match.update(1.0, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+    }
+    expect(outsideFarBot.alive).toBe(false);
+    expect(outsideFarBot.state).toBe('dead');
+
+    match.dispose();
+    glooWalls.dispose();
+    physics.dispose();
+  });
 });

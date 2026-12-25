@@ -231,7 +231,7 @@ export class ArsenalOverlay {
   public updateMatchHUD(hud: MatchHUDState): void {
     this.lastMatch = hud;
 
-    const topHash = `${hud.phase}|${hud.aliveCount}/${hud.totalPlayers}|${hud.aliveSquadsCount}|${hud.playerKills}|${hud.safeZonePhase}|${Math.round(hud.safeZoneRadius)}|${hud.killFeed[0]?.text ?? ''}`;
+    const topHash = `${hud.phase}|${hud.aliveCount}/${hud.totalPlayers}|${hud.aliveSquadsCount}|${hud.playerKills}|${hud.safeZonePhase}|${hud.safeZoneState}|${hud.safeZoneTimerSec}|${hud.killFeed[0]?.text ?? ''}`;
     if (topHash !== this.lastTopRightHash) {
       this.lastTopRightHash = topHash;
       this.renderTopRight();
@@ -339,7 +339,7 @@ export class ArsenalOverlay {
 
     const zoneBadge =
       m.phase === 'active'
-        ? `<span style="color:rgba(148,163,184,0.35);">|</span><span style="color:#38bdf8;font-size:11px;">Z${m.safeZonePhase} ${Math.round(m.safeZoneRadius)}m</span>`
+        ? `<span style="color:rgba(148,163,184,0.35);">|</span><span style="color:${m.safeZoneState === 'holding' ? '#4ade80' : '#38bdf8'};font-size:11px;">Z${m.safeZonePhase} ${m.safeZoneState === 'holding' ? 'HOLD' : 'SHRINK'} ${m.safeZoneTimerSec}s</span>`
         : '';
 
     this.topRightEl.innerHTML = `

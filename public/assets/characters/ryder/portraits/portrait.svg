@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 320" width="256" height="320">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="32%" r="72%">
+      <stop offset="0%" stop-color="rgb(34,211,238)" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#141c2c"/>
+      <stop offset="100%" stop-color="#090d16"/>
+    </radialGradient>
+    <linearGradient id="skinGrad" x1="25%" y1="10%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="rgb(228,176,136)"/>
+      <stop offset="55%" stop-color="rgb(204,158,122)"/>
+      <stop offset="100%" stop-color="rgb(146,113,87)"/>
+    </linearGradient>
+    <linearGradient id="jacketGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="rgb(36,98,158)"/>
+      <stop offset="100%" stop-color="#0f141e"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="320" fill="url(#bg)"/>
+  
+  <path d="M14,320 C24,242 78,224 128,224 C178,224 232,242 242,320 Z" fill="url(#jacketGrad)"/>
+  <path d="M104,232 L128,274 L152,232" fill="none" stroke="rgb(34,211,238)" stroke-width="3.5" opacity="0.9"/>
+  <path d="M102,184 L154,184 L152,238 L104,238 Z" fill="rgb(146,113,87)"/>
+  <path d="M76,102 C76,58 98,40 128,40 C158,40 180,58 180,102 C180,136 172,168 156,184 L128,196 L100,184 C84,168 76,136 76,102 Z" fill="url(#skinGrad)"/>
+  <ellipse cx="106" cy="116" rx="11" ry="6.2" fill="#f3f4f6"/>
+  <ellipse cx="150" cy="116" rx="11" ry="6.2" fill="#f3f4f6"/>
+  <circle cx="106" cy="116" r="5.2" fill="rgb(94,66,42)"/>
+  <circle cx="150" cy="116" r="5.2" fill="rgb(94,66,42)"/>
+  <circle cx="106" cy="116" r="2.4" fill="#0b0d12"/>
+  <circle cx="150" cy="116" r="2.4" fill="#0b0d12"/>
+  <circle cx="108" cy="114" r="1.4" fill="#ffffff"/>
+  <circle cx="152" cy="114" r="1.4" fill="#ffffff"/>
+  <path d="M91,102 Q106,99 120,103" stroke="rgb(32,24,20)" stroke-width="4.6" stroke-linecap="round" fill="none"/>
+  <path d="M136,103 Q150,99 165,102" stroke="rgb(32,24,20)" stroke-width="4.6" stroke-linecap="round" fill="none"/>
+  <path d="M128,116 L124,143 Q128,147 133,143" stroke="rgb(146,113,87)" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+  
+  <path d="M112,163 Q128,159 144,163 Q128,171 112,163 Z" fill="rgb(166,108,96)"/>
+  <path d="M74,98 C70,48 96,26 128,28 C160,26 186,48 182,98 C168,66 150,58 128,58 C106,58 88,66 74,98 Z" fill="rgb(32,24,20)"/>
+  <rect x="12" y="12" width="64" height="20" rx="10" fill="#0b101b" fill-opacity="0.78" stroke="rgb(34,211,238)" stroke-opacity="0.6"/>
+  <text x="44" y="25.5" font-family="system-ui,sans-serif" font-size="9.5" font-weight="700" fill="#e2e8f0" text-anchor="middle" letter-spacing="1.2">MALE</text>
+  <rect x="0" y="286" width="256" height="34" fill="#070a12" fill-opacity="0.82"/>
+  <text x="16" y="308" font-family="system-ui,sans-serif" font-size="14" font-weight="800" fill="#f8fafc" letter-spacing="1.8">RYDER</text>
+  <text x="240" y="307" font-family="system-ui,sans-serif" font-size="10.5" font-weight="600" fill="rgb(34,211,238)" text-anchor="end">THE RUNNER</text>
+</svg>

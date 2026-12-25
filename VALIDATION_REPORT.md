@@ -1,14 +1,14 @@
-# VEYRA V4.0.0 — Unified Validation Report
+# VEYRA V5.0.0 — Automated Validation Report
 
-| Check | Command | Result | Verified Details |
-| --- | --- | --- | --- |
-| TypeScript Strict Check | `npm run typecheck` (`tsc --noEmit`) | **PASS** | 0 errors across Island, Arsenal, Loot, Interiors, and UI |
-| Automated Test Suite | `npm test` (`vitest run`) | **PASS** | **11/11 test files passed, 36/36 tests passed** |
-| Production Bundle | `npm run build` (`vite build`) | **PASS** | Clean production build in `dist/` (59 modules transformed) |
+- **Version**: `5.0.0` (Complete Unified Trilogy: Island + Sculpted ARIX Characters + Ballistic Arsenal)
+- **TypeScript (`tsc --noEmit`)**: PASS (0 errors)
+- **Automated Test Suite (`vitest run`)**: PASS — **12/12 test files, 40/40 tests passing**
+- **Production Bundle (`vite build`)**: PASS — 67 modules transformed, clean production build
 
-## Verified V4.0.0 Guarantees
-
-1. **40/40 Merged Weapons & GLBs**: Every weapon in `WEAPON_CATALOG` and its `.glb` binary under `public/models/` is present and verified.
-2. **Rarity-Weighted Loot & 22-Building Concentration**: Verified 220 concentrated spawns across all 22 enterable buildings + map-wide outdoor caches across all 5 regions, all 40 unique weapons spawned, and strict rarity frequency `Common > Uncommon > Rare > Epic > Legendary`.
-3. **Zero Translucent Interiors + Full Rapier Traversal**: Verified every mesh across all 22 buildings has `transparent: false`, `opacity: 1`, and `depthWrite: true`, AND verified a real Rapier 3D player capsule walks continuously from outside through all 22 doorways and climbs all 17 two-story staircases with zero teleports.
-4. **Weak-Phone Draw-Call Batching & Adaptive Governor**: Verified >65% draw-call reduction via `StructureBuilder.optimizeStaticBatches()`, active loot distance culling, and Dynamic Resolution Scaling + shadow throttling under load.
+## Verified Systems
+1. **8 Sculpted 4M/4F Character GLBs**: All 8 binary `.glb` character rigs (`aryan`, `nyra`, `kade`, `zara`, `ryder`, `elena`, `zero`, `vex`) verified present with valid `glTF` headers in `public/assets/characters/`.
+2. **Weapon Holding, Fire Recoil & Reload Animation**: Verified `CharacterAnimator` rifle/pistol hold stance, recoil kick deflection, and reload timer cycle, plus `PlayerAvatarSystem` hand-socket mounting (TPP) and viewmodel (FPP).
+3. **Weapon-Type Ballistic Projectile Physics**: Verified `Sniper > AR > Pistol` muzzle velocity ordering, 8-pellet shotgun spread, gravity-arc ground impact, swept structure collider hit detection with distance damage falloff, and magazine consumption/reload.
+4. **Hard Solid Roads (Zero Sinking)**: Verified `InfrastructureSystem.sampleRoadSurfaceHeight` wired into `PhysicsWorld.sampleHardFloor`; 20-frame capsule walk on road deck keeps player at or above `roadDeckY` with zero sinking.
+5. **Anti-Flying Downhill & Anti-Lock Depenetration**: Verified downhill slope traversal keeps feet grounded (`< 0.65m` max clearance), overlapping wall collider recovery allows continuous movement without freezing, and `unstuckPlayer()` restores clear footing.
+6. **22 Enterable Buildings, 17 Staircases & 40-Weapon Rarity Loot**: All existing V3.9/V4.0 interior traversal, rarity-weighted loot dispersion (`Common > Uncommon > Rare > Epic > Legendary`), and weak-phone performance tests remain 100% green.

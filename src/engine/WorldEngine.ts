@@ -1,3 +1,4 @@
+import { getWeaponById } from '../arsenal/weapons/catalog';
 import * as THREE from 'three';
 import {
   QUALITY_PRESETS,
@@ -26,6 +27,10 @@ import { PerformanceMonitor } from '../quality/PerformanceMonitor';
 import { AdaptivePerformanceGovernor } from '../quality/AdaptivePerformanceGovernor';
 import { InventoryManager } from '../arsenal/inventory/inventorySystem';
 import { WorldLootManager, type WorldLootSpawn } from '../world/loot/LootSystem';
+import { BallisticPhysicsEngine, type WeaponCombatTelemetry } from '../arsenal/weapons/BallisticPhysicsEngine';
+import { ArsenalSoundEngine } from '../arsenal/audio/soundEngine';
+import { PlayerAvatarSystem } from '../characters/PlayerAvatarSystem';
+import type { CharacterId } from '../characters/CharacterTypes';
 import { BenchmarkRunner, type BenchmarkReport } from '../quality/BenchmarkRunner';
 import { getMemoryDisposalStats } from '../quality/MemoryManager';
 import type { POIDefinition } from '../world/locations/poi.data';
@@ -78,7 +83,11 @@ export class WorldEngine {
   public readonly inventory: InventoryManager;
   public readonly loot: WorldLootManager;
   public readonly perfGovernor: AdaptivePerformanceGovernor;
+  public readonly ballistics: BallisticPhysicsEngine;
+  public readonly avatar: PlayerAvatarSystem;
+  public readonly weaponAudio: ArsenalSoundEngine;
   public onNearbyLootChange?: (nearest: WorldLootSpawn | null) => void;
+  public onCombatTelemetry?: (telemetry: WeaponCombatTelemetry) => void;
 
   private readonly chunkStreamer: ChunkStreamer;
   private readonly contentStreamer: WorldContentStreamer;
@@ -155,6 +164,8 @@ export class WorldEngine {
 
     this.infrastructure = new InfrastructureSystem(this.heightmap);
     this.scene.add(this.infrastructure.group);
+    // V5.0 Hard Solid Roads: register exact road/bridge deck sampler into PhysicsWorld
+    this.physics.setRoadHeightSampler(this.infrastructure.sampleRoadSurfaceHeight);
 
     this.vegetation = new VegetationSystem(this.heightmap, this.quality);
     this.scene.add(this.vegetation.group);
@@ -163,9 +174,23 @@ export class WorldEngine {
     this.scene.add(this.weatherSystem.group);
 
     this.inventory = new InventoryManager();
+    this.inventory.equipWeapon('primary', 'ar_viper');
     this.loot = new WorldLootManager(this.heightmap);
     this.loot.setCullDistance(this.perfGovernor.getTelemetry().lootCullMeters);
     this.scene.add(this.loot.group);
+
+    this.ballistics = new BallisticPhysicsEngine();
+    this.scene.add(this.ballistics.group);
+    this.ballistics.setActiveWeapon('ar_viper');
+
+    this.weaponAudio = new ArsenalSoundEngine();
+    this.avatar = new PlayerAvatarSystem();
+    this.scene.add(this.avatar.group);
+    this.scene.add(this.veyraCamera.camera);
+    this.veyraCamera.camera.add(this.avatar.fpViewmodel);
+    this.avatar.setCameraMode('third-person');
+    this.avatar.setEquippedWeapon('ar_viper');
+    void this.avatar.selectCharacter('aryan');
 
     this.controller = new ExplorerController(
       this.veyraCamera.camera,
@@ -174,6 +199,8 @@ export class WorldEngine {
       onPointerLockChange
     );
 
+    this.controller.onCameraModeChange = (m) => this.avatar.setCameraMode(m);
+    this.controller.onReloadRequest = () => this.reloadEquippedWeapon();
     this.orbitInspector = new OrbitInspector(
       this.veyraCamera.camera,
       this.veyraRenderer.renderer.domElement,
@@ -401,6 +428,36 @@ export class WorldEngine {
       this.lastNearestLootId = nearestId;
       this.onNearbyLootChange?.(nearest);
     }
+
+    // Sync active weapon from inventory -> avatar & ballistics
+    const activeWpnId =
+      this.inventory.getState().primary?.weaponId ??
+      this.inventory.getState().secondary?.weaponId ??
+      this.inventory.getState().sidearm?.weaponId ??
+      null;
+    this.ballistics.setActiveWeapon(activeWpnId);
+    this.avatar.setEquippedWeapon(activeWpnId);
+
+    // Update character 3D rig & animations in world mode
+    const showAvatar = this.mode === 'first-person';
+    this.avatar.group.visible = showAvatar;
+    if (showAvatar) {
+      this.avatar.update(
+        dt,
+        this.controller.getFeetPosition(),
+        this.controller.getYawRad(),
+        this.controller.getLocomotionState()
+      );
+      if (this.controller.isFirePressed()) {
+        this.fireEquippedWeapon();
+      }
+    } else {
+      this.avatar.fpViewmodel.visible = false;
+    }
+
+    // Step real 3D ballistic projectiles against terrain, roads & buildings
+    this.ballistics.update(dt, this.physics);
+    this.onCombatTelemetry?.(this.ballistics.getTelemetry());
     this.waterSystem.update(
       this.elapsed,
       this.lighting.sunDirection,
@@ -489,6 +546,42 @@ export class WorldEngine {
     return res;
   }
 
+  public fireEquippedWeapon(): boolean {
+    const muzzle = this.avatar.getMuzzleWorldPosition(
+      this.veyraCamera.camera,
+      this.veyraCamera.camera.position
+    );
+    const aimDir = this.controller.getAimDirection();
+    const res = this.ballistics.fire(muzzle, aimDir);
+    if (res.fired && res.weapon) {
+      this.avatar.triggerFire(res.recoilKick);
+      this.controller.applyRecoilKick(res.recoilKick);
+      void this.weaponAudio.playEvent(res.weapon, 'fire', { environment: 'outdoor', distanceMeters: 0, occluded: false, suppressed: false, material: 'concrete' });
+      return true;
+    }
+    if (res.needsReload && res.weapon) {
+      this.avatar.triggerReload(res.weapon.gameStats.reloadDuration);
+    }
+    return false;
+  }
+
+  public reloadEquippedWeapon(): boolean {
+    const started = this.ballistics.startReload();
+    if (started) {
+      const tel = this.ballistics.getTelemetry();
+      this.avatar.triggerReload(1.8);
+      const wpn = tel.weaponId ? getWeaponById(tel.weaponId) : undefined;
+      if (wpn) {
+        void this.weaponAudio.playEvent(wpn, 'reload', { environment: 'outdoor', distanceMeters: 0, occluded: false, suppressed: false, material: 'concrete' });
+      }
+    }
+    return started;
+  }
+
+  public async selectPlayableCharacter(id: CharacterId): Promise<void> {
+    await this.avatar.selectCharacter(id);
+  }
+
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.handleResize);
@@ -500,6 +593,8 @@ export class WorldEngine {
     this.infrastructure.dispose();
     this.vegetation.dispose();
     this.loot.dispose();
+    this.ballistics.dispose();
+    this.avatar.dispose();
     this.weatherSystem.dispose();
     this.regionSystem.dispose();
     this.lighting.dispose();

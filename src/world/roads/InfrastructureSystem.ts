@@ -97,12 +97,24 @@ function createRailTexture(): THREE.CanvasTexture | null {
  * - Thick 2.2m solid concrete embankment skirts + raised curb rails.
  * - Gentle 8-sample smoothstep bridge ramps with non-trapping thin Rapier deck colliders.
  */
+interface RoadDeckSegment {
+  x0: number;
+  z0: number;
+  y0: number;
+  x1: number;
+  z1: number;
+  y1: number;
+  halfW: number;
+}
+
 export class InfrastructureSystem {
   public readonly group: THREE.Group;
   public readonly colliders: ColliderBox[] = [];
   private readonly ownedTextures: THREE.Texture[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
   private disposed = false;
+  private readonly roadGrid = new Map<string, RoadDeckSegment[]>();
+  private readonly roadCellSize = 64;
 
   constructor(heightmap: VeyraHeightmap) {
     this.group = new THREE.Group();
@@ -281,6 +293,36 @@ export class InfrastructureSystem {
       n.deckY = roadY + Math.max(0, targetBridgeY - roadY) * n.bridgeBlend;
     }
 
+    // V5.0 Hard Solid Road Surface Spatial Index: prevents player from EVER sinking under any road or bridge
+    for (let i = 0; i < samples; i++) {
+      const a = nodes[i];
+      const b = nodes[i + 1];
+      const seg: RoadDeckSegment = {
+        x0: a.x,
+        z0: a.z,
+        y0: a.deckY,
+        x1: b.x,
+        z1: b.z,
+        y1: b.deckY,
+        halfW: halfW + 0.55
+      };
+      const minCx = Math.floor((Math.min(a.x, b.x) - seg.halfW) / this.roadCellSize);
+      const maxCx = Math.floor((Math.max(a.x, b.x) + seg.halfW) / this.roadCellSize);
+      const minCz = Math.floor((Math.min(a.z, b.z) - seg.halfW) / this.roadCellSize);
+      const maxCz = Math.floor((Math.max(a.z, b.z) + seg.halfW) / this.roadCellSize);
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        for (let cz = minCz; cz <= maxCz; cz++) {
+          const key = `${cx},${cz}`;
+          let list = this.roadGrid.get(key);
+          if (!list) {
+            list = [];
+            this.roadGrid.set(key, list);
+          }
+          list.push(seg);
+        }
+      }
+    }
+
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
@@ -407,6 +449,37 @@ export class InfrastructureSystem {
 
     this.group.add(portal);
   }
+
+  /**
+   * Exact O(1) lookup of the hard road/bridge/railway deck surface elevation at (x, z).
+   * Returns null when (x, z) is off-road; otherwise returns the solid top deck Y.
+   */
+  public readonly sampleRoadSurfaceHeight = (x: number, z: number): number | null => {
+    const cx = Math.floor(x / this.roadCellSize);
+    const cz = Math.floor(z / this.roadCellSize);
+    const list = this.roadGrid.get(`${cx},${cz}`);
+    if (!list || list.length === 0) return null;
+
+    let bestY: number | null = null;
+    for (let i = 0; i < list.length; i++) {
+      const seg = list[i];
+      const dx = seg.x1 - seg.x0;
+      const dz = seg.z1 - seg.z0;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq < 1e-4) continue;
+      const t = Math.max(0, Math.min(1, ((x - seg.x0) * dx + (z - seg.z0) * dz) / lenSq));
+      const px = seg.x0 + dx * t;
+      const pz = seg.z0 + dz * t;
+      const distSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+      if (distSq <= seg.halfW * seg.halfW) {
+        const y = seg.y0 + (seg.y1 - seg.y0) * t;
+        if (bestY === null || y > bestY) {
+          bestY = y;
+        }
+      }
+    }
+    return bestY;
+  };
 
   public dispose(): void {
     if (this.disposed) return;

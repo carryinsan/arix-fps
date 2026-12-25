@@ -33,7 +33,7 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = label;
   };
 
-  setProgress(8, 'Constructing 5 × 5 km VEYRA V4.0 Unified Island & Arsenal...');
+  setProgress(8, 'Constructing 5 × 5 km VEYRA V5.0 Complete Unified World (Island + Characters + Ballistics)...');
 
   let hud: ExplorerHUD | null = null;
 
@@ -44,6 +44,7 @@ async function bootstrap(): Promise<void> {
   setProgress(15, 'Baking topographic elevation contours & region map...');
   const arsenalOverlay = new ArsenalOverlay(engine);
   engine.onNearbyLootChange = (nearest) => arsenalOverlay.updateNearbyPrompt(nearest);
+  engine.onCombatTelemetry = (tel) => arsenalOverlay.updateCombatTelemetry(tel);
   const baseMapCanvas = renderTopographicBaseCanvas(engine.heightmap, 640);
 
   let selectedPoi: POIDefinition = POI_DATA[8]; // Meridian City showcase default
@@ -267,7 +268,7 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((err) => {
-  console.error('VEYRA V3.9 initialization failed:', err);
+  console.error('VEYRA V5.0 initialization failed:', err);
   const status = document.getElementById('loading-status');
   if (status) {
     status.textContent = `Initialization error: ${err instanceof Error ? err.message : String(err)}`;

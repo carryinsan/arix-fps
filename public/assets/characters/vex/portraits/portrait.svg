@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 320" width="256" height="320">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="32%" r="72%">
+      <stop offset="0%" stop-color="rgb(245,158,11)" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#141c2c"/>
+      <stop offset="100%" stop-color="#090d16"/>
+    </radialGradient>
+    <linearGradient id="skinGrad" x1="25%" y1="10%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="rgb(132,85,58)"/>
+      <stop offset="55%" stop-color="rgb(118,76,52)"/>
+      <stop offset="100%" stop-color="rgb(84,54,37)"/>
+    </linearGradient>
+    <linearGradient id="jacketGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="rgb(142,92,52)"/>
+      <stop offset="100%" stop-color="#0f141e"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="320" fill="url(#bg)"/>
+  <ellipse cx="128" cy="76" rx="68" ry="52" fill="rgb(20,16,16)"/><rect x="56" y="82" width="14" height="128" rx="7" fill="rgb(20,16,16)"/><rect x="68" y="82" width="14" height="128" rx="7" fill="rgb(20,16,16)"/><rect x="174" y="82" width="14" height="128" rx="7" fill="rgb(20,16,16)"/><rect x="186" y="82" width="14" height="128" rx="7" fill="rgb(20,16,16)"/>
+  <path d="M28,320 C42,250 86,232 128,232 C170,232 214,250 228,320 Z" fill="url(#jacketGrad)"/>
+  <path d="M104,232 L128,274 L152,232" fill="none" stroke="rgb(245,158,11)" stroke-width="3.5" opacity="0.9"/>
+  <path d="M108,186 L148,186 L144,240 L112,240 Z" fill="rgb(84,54,37)"/>
+  <path d="M80,104 C80,62 100,44 128,44 C156,44 176,62 176,104 C176,144 156,192 128,196 C100,192 80,144 80,104 Z" fill="url(#skinGrad)"/>
+  <ellipse cx="106" cy="116" rx="11" ry="6.2" fill="#f3f4f6"/>
+  <ellipse cx="150" cy="116" rx="11" ry="6.2" fill="#f3f4f6"/>
+  <circle cx="106" cy="116" r="5.2" fill="rgb(54,36,24)"/>
+  <circle cx="150" cy="116" r="5.2" fill="rgb(54,36,24)"/>
+  <circle cx="106" cy="116" r="2.4" fill="#0b0d12"/>
+  <circle cx="150" cy="116" r="2.4" fill="#0b0d12"/>
+  <circle cx="108" cy="114" r="1.4" fill="#ffffff"/>
+  <circle cx="152" cy="114" r="1.4" fill="#ffffff"/>
+  <path d="M93,103 Q106,96 118,101" stroke="rgb(20,16,16)" stroke-width="3.0" stroke-linecap="round" fill="none"/>
+  <path d="M138,101 Q150,96 163,103" stroke="rgb(20,16,16)" stroke-width="3.0" stroke-linecap="round" fill="none"/>
+  <path d="M128,116 L124,143 Q128,147 133,143" stroke="rgb(84,54,37)" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+  
+  <path d="M112,162 Q120,157 128,160 Q136,157 144,162 Q128,175 112,162 Z" fill="rgb(112,64,54)"/>
+  <path d="M74,98 C78,48 100,34 128,34 C156,34 178,48 182,98 C166,68 148,60 128,60 C108,60 90,68 74,98 Z" fill="rgb(20,16,16)"/>
+  <rect x="12" y="12" width="64" height="20" rx="10" fill="#0b101b" fill-opacity="0.78" stroke="rgb(245,158,11)" stroke-opacity="0.6"/>
+  <text x="44" y="25.5" font-family="system-ui,sans-serif" font-size="9.5" font-weight="700" fill="#e2e8f0" text-anchor="middle" letter-spacing="1.2">FEMALE</text>
+  <rect x="0" y="286" width="256" height="34" fill="#070a12" fill-opacity="0.82"/>
+  <text x="16" y="308" font-family="system-ui,sans-serif" font-size="14" font-weight="800" fill="#f8fafc" letter-spacing="1.8">VEX</text>
+  <text x="240" y="307" font-family="system-ui,sans-serif" font-size="10.5" font-weight="600" fill="rgb(245,158,11)" text-anchor="end">THE MAVERICK</text>
+</svg>

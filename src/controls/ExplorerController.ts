@@ -1,11 +1,16 @@
 import * as THREE from 'three';
 import { WORLD_CONFIG } from '../config/world.config';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import type { CameraMode } from '../characters/CharacterTypes';
+import type { LocomotionInput } from '../characters/CharacterAnimator';
 
 /**
- * VEYRA V3.8 First-Person Explorer Controller:
- * Pointer Lock mouse look and WASD/Shift/Space controls backed by Rapier 3D capsule physics,
- * with clean jump cooldown, window-blur key reset, and grounded slope stability (no flying).
+ * VEYRA V5.0 Unified Third-Person / First-Person Explorer & Combat Controller:
+ * - Default Third-Person over-the-shoulder camera so you see your sculpted ARIX character
+ *   holding and firing equipped weapons, with instant [V] toggle to First-Person Viewmodel!
+ * - Backed by ONE authoritative Rapier 3D capsule with hard solid roads, strict anti-flying
+ *   downhill stability, radial anti-lock depenetration, and [U] emergency unstuck.
+ * - Supports Left-Click / [G] weapon firing, [R] reload, and camera recoil pitch kick.
  */
 export class ExplorerController {
   private readonly camera: THREE.PerspectiveCamera;
@@ -14,15 +19,22 @@ export class ExplorerController {
 
   private active = false;
   private pointerLocked = false;
+  private cameraMode: CameraMode = 'third-person';
   private yaw = 0;
-  private pitch = 0;
+  private pitch = -0.06;
   private verticalVelocity = 0;
+  private horizontalSpeed = 0;
   private grounded = false;
+  private crouching = false;
   private jumpCooldown = 0;
   private sensitivity = 0.0021;
+  private fireHeld = false;
 
   private readonly keys = new Set<string>();
   private readonly onPointerLockChangeCb?: (locked: boolean) => void;
+  public onCameraModeChange?: (mode: CameraMode) => void;
+  public onReloadRequest?: () => void;
+  public onUnstuck?: () => void;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -38,6 +50,8 @@ export class ExplorerController {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
+    window.addEventListener('mousedown', this.handleMouseDown);
+    window.addEventListener('mouseup', this.handleMouseUp);
     document.addEventListener('mousemove', this.handleMouseMove);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
   }
@@ -46,6 +60,7 @@ export class ExplorerController {
     this.active = active;
     if (!active) {
       this.keys.clear();
+      this.fireHeld = false;
       this.exitPointerLock();
     }
   }
@@ -56,6 +71,32 @@ export class ExplorerController {
 
   public isPointerLocked(): boolean {
     return this.pointerLocked;
+  }
+
+  public getCameraMode(): CameraMode {
+    return this.cameraMode;
+  }
+
+  public setCameraMode(mode: CameraMode): void {
+    if (this.cameraMode === mode) return;
+    this.cameraMode = mode;
+    this.syncCamera();
+    this.onCameraModeChange?.(mode);
+  }
+
+  public toggleCameraMode(): CameraMode {
+    const next: CameraMode = this.cameraMode === 'third-person' ? 'first-person' : 'third-person';
+    this.setCameraMode(next);
+    return next;
+  }
+
+  public isFirePressed(): boolean {
+    return this.active && (this.fireHeld || this.keys.has('KeyG'));
+  }
+
+  public applyRecoilKick(recoilStrength: number): void {
+    this.pitch = Math.min(Math.PI * 0.45, this.pitch + recoilStrength * 0.032);
+    this.yaw += (Math.random() - 0.5) * recoilStrength * 0.012;
   }
 
   public setSensitivity(mult: number): void {
@@ -82,6 +123,7 @@ export class ExplorerController {
     this.yaw = (yawDeg * Math.PI) / 180;
     this.pitch = -0.06;
     this.verticalVelocity = 0;
+    this.horizontalSpeed = 0;
     this.jumpCooldown = 0;
     this.syncCamera();
   }
@@ -89,6 +131,32 @@ export class ExplorerController {
   public getHeadingDeg(): number {
     const deg = ((-this.yaw * 180) / Math.PI) % 360;
     return (deg + 360) % 360;
+  }
+
+  public getYawRad(): number {
+    return this.yaw;
+  }
+
+  public getFeetPosition(): { x: number; y: number; z: number } {
+    const pos = this.physics.getPlayerPosition();
+    const capsuleBottomOffset = WORLD_CONFIG.playerHalfHeight + WORLD_CONFIG.playerRadius;
+    return { x: pos.x, y: pos.y - capsuleBottomOffset, z: pos.z };
+  }
+
+  public getLocomotionState(): LocomotionInput {
+    return {
+      speedMetersPerSec: this.horizontalSpeed,
+      grounded: this.grounded,
+      verticalVelocity: this.verticalVelocity,
+      crouching: this.crouching,
+      turningRate: 0
+    };
+  }
+
+  public getAimDirection(): THREE.Vector3 {
+    const dir = new THREE.Vector3(0, 0, -1);
+    dir.applyQuaternion(this.camera.quaternion);
+    return dir.normalize();
   }
 
   /** Fixed-step physics & movement update (called at 60 Hz from WorldEngine). */
@@ -106,8 +174,9 @@ export class ExplorerController {
       (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
 
-    const speed =
-      this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
+    const speed = this.crouching
+      ? WORLD_CONFIG.walkSpeed * 0.55
+      : this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
         ? WORLD_CONFIG.sprintSpeed
         : WORLD_CONFIG.walkSpeed;
 
@@ -124,23 +193,27 @@ export class ExplorerController {
     }
 
     if (this.grounded) {
-      // Firm downward gravity bias keeps feet planted on slopes, stairs, and bridges
-      this.verticalVelocity = -1.8;
+      // Strong downward grounding force prevents launching/flying on downhill slopes
+      this.verticalVelocity = -3.4;
       if (this.keys.has('Space') && this.jumpCooldown <= 0) {
         this.verticalVelocity = WORLD_CONFIG.jumpVelocity;
         this.grounded = false;
-        this.jumpCooldown = 0.28;
+        this.jumpCooldown = 0.30;
       }
     } else {
       this.verticalVelocity += WORLD_CONFIG.gravity * dt;
       this.verticalVelocity = Math.max(-36, Math.min(WORLD_CONFIG.jumpVelocity, this.verticalVelocity));
     }
 
-    const prevY = this.physics.getPlayerPosition().y;
+    const prevPos = this.physics.getPlayerPosition();
     const res = this.physics.movePlayer(moveX, this.verticalVelocity * dt, moveZ);
 
-    // Cancel upward velocity immediately if head hits a ceiling
-    if (this.verticalVelocity > 0 && res.y <= prevY + 0.002) {
+    this.horizontalSpeed = Math.hypot(res.x - prevPos.x, res.z - prevPos.z) / Math.max(dt, 1e-4);
+
+    // Cancel upward velocity immediately if head hits a ceiling or if grounded
+    if (res.grounded && this.verticalVelocity > 0) {
+      this.verticalVelocity = 0;
+    } else if (this.verticalVelocity > 0 && res.y <= prevPos.y + 0.002) {
       this.verticalVelocity = 0;
     }
 
@@ -152,8 +225,31 @@ export class ExplorerController {
     const pos = this.physics.getPlayerPosition();
     const eyeOffset =
       WORLD_CONFIG.playerEyeHeight -
-      (WORLD_CONFIG.playerHalfHeight + WORLD_CONFIG.playerRadius);
-    this.camera.position.set(pos.x, pos.y + eyeOffset, pos.z);
+      (WORLD_CONFIG.playerHalfHeight + WORLD_CONFIG.playerRadius) -
+      (this.crouching ? 0.42 : 0);
+
+    if (this.cameraMode === 'first-person') {
+      this.camera.position.set(pos.x, pos.y + eyeOffset, pos.z);
+      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+      return;
+    }
+
+    // Third-Person over-the-shoulder tactical camera
+    const followDist = 3.25;
+    const shoulderX = 0.46;
+    const cosP = Math.cos(this.pitch);
+    const sinP = Math.sin(this.pitch);
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+
+    // Camera sits behind (+forward_back) and slightly right of the player's shoulder
+    const camX = pos.x + sinY * cosP * followDist + cosY * shoulderX;
+    const camZ = pos.z + cosY * cosP * followDist - sinY * shoulderX;
+    const desiredY = pos.y + eyeOffset + 0.22 - sinP * followDist;
+    const floorY = this.physics.sampleHardFloor(camX, camZ);
+    const safeCamY = Math.max(desiredY, floorY + 0.42);
+
+    this.camera.position.set(camX, safeCamY, camZ);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
   }
 
@@ -166,21 +262,47 @@ export class ExplorerController {
       return;
     }
     this.keys.add(e.code);
+
+    if (e.code === 'KeyV') {
+      this.toggleCameraMode();
+    } else if (e.code === 'KeyC') {
+      this.crouching = !this.crouching;
+    } else if (e.code === 'KeyR') {
+      this.onReloadRequest?.();
+    } else if (e.code === 'KeyU') {
+      this.physics.unstuckPlayer();
+      this.verticalVelocity = 0;
+      this.onUnstuck?.();
+    }
   };
 
   private readonly handleKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
   };
 
+  private readonly handleMouseDown = (e: MouseEvent): void => {
+    if (!this.active || e.button !== 0) return;
+    if (this.pointerLocked) {
+      this.fireHeld = true;
+    }
+  };
+
+  private readonly handleMouseUp = (e: MouseEvent): void => {
+    if (e.button === 0) {
+      this.fireHeld = false;
+    }
+  };
+
   private readonly handleBlur = (): void => {
     this.keys.clear();
+    this.fireHeld = false;
   };
 
   private readonly handleMouseMove = (e: MouseEvent): void => {
     if (!this.active || !this.pointerLocked) return;
     this.yaw -= e.movementX * this.sensitivity;
     this.pitch -= e.movementY * this.sensitivity;
-    const limit = Math.PI * 0.48;
+    const limit = Math.PI * 0.44;
     this.pitch = Math.max(-limit, Math.min(limit, this.pitch));
   };
 
@@ -188,6 +310,7 @@ export class ExplorerController {
     this.pointerLocked = document.pointerLockElement === this.domElement;
     if (!this.pointerLocked) {
       this.keys.clear();
+      this.fireHeld = false;
     }
     this.onPointerLockChangeCb?.(this.pointerLocked);
   };
@@ -196,6 +319,8 @@ export class ExplorerController {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    window.removeEventListener('mousedown', this.handleMouseDown);
+    window.removeEventListener('mouseup', this.handleMouseUp);
     document.removeEventListener('mousemove', this.handleMouseMove);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
   }

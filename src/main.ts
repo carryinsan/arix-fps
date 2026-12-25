@@ -9,6 +9,7 @@ import { MiniMap } from './ui/MiniMap';
 import { SettingsPanel } from './ui/Settings';
 import { ExplorerHUD } from './ui/HUD';
 import { DebugPanel } from './ui/DebugPanel';
+import { ArsenalOverlay } from './ui/ArsenalOverlay';
 import { POI_DATA, type POIDefinition } from './world/locations/poi.data';
 import type { ExplorerMode } from './config/world.config';
 
@@ -32,15 +33,17 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = label;
   };
 
-  setProgress(8, 'Constructing 5 × 5 km Veyra V3.9 world architecture...');
+  setProgress(8, 'Constructing 5 × 5 km VEYRA V4.0 Unified Island & Arsenal...');
 
   let hud: ExplorerHUD | null = null;
 
-  const engine = new WorldEngine(worldContainer, 'medium', (locked) => {
+  const engine = new WorldEngine(worldContainer, undefined, (locked) => {
     hud?.setPointerLocked(locked);
   });
 
   setProgress(15, 'Baking topographic elevation contours & region map...');
+  const arsenalOverlay = new ArsenalOverlay(engine);
+  engine.onNearbyLootChange = (nearest) => arsenalOverlay.updateNearbyPrompt(nearest);
   const baseMapCanvas = renderTopographicBaseCanvas(engine.heightmap, 640);
 
   let selectedPoi: POIDefinition = POI_DATA[8]; // Meridian City showcase default

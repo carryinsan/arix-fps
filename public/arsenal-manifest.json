@@ -1,0 +1,1107 @@
+{
+  "project": "VEYRA: ARSENAL",
+  "version": "1.5.0",
+  "models": [
+    {
+      "id": "weapon_viper",
+      "category": "assault-rifles",
+      "path": "models/weapons/assault-rifles/viper.glb",
+      "triangles": 584,
+      "vertices": 1110,
+      "bytes": 85216,
+      "sha256": "c8386a22e01b7384",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_falcon",
+      "category": "assault-rifles",
+      "path": "models/weapons/assault-rifles/falcon.glb",
+      "triangles": 556,
+      "vertices": 1072,
+      "bytes": 84284,
+      "sha256": "5cca5a01d051244c",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_ranger",
+      "category": "assault-rifles",
+      "path": "models/weapons/assault-rifles/ranger.glb",
+      "triangles": 544,
+      "vertices": 1048,
+      "bytes": 84384,
+      "sha256": "9e8bad4fe7a7c869",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_striker",
+      "category": "assault-rifles",
+      "path": "models/weapons/assault-rifles/striker.glb",
+      "triangles": 548,
+      "vertices": 1038,
+      "bytes": 82528,
+      "sha256": "78247e7c0a730f1b",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_sentinel",
+      "category": "assault-rifles",
+      "path": "models/weapons/assault-rifles/sentinel.glb",
+      "triangles": 520,
+      "vertices": 1000,
+      "bytes": 88372,
+      "sha256": "e706e939b7f7411b",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_atlas",
+      "category": "assault-rifles",
+      "path": "models/weapons/assault-rifles/atlas.glb",
+      "triangles": 544,
+      "vertices": 1048,
+      "bytes": 103600,
+      "sha256": "cd61085495d23107",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_morrow",
+      "category": "assault-rifles",
+      "path": "models/weapons/assault-rifles/morrow.glb",
+      "triangles": 544,
+      "vertices": 1048,
+      "bytes": 84508,
+      "sha256": "0597814917b1b8b0",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_sterling",
+      "category": "assault-rifles",
+      "path": "models/weapons/assault-rifles/sterling.glb",
+      "triangles": 620,
+      "vertices": 1182,
+      "bytes": 88796,
+      "sha256": "fcd9edab407460d5",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_swift",
+      "category": "smgs",
+      "path": "models/weapons/smgs/swift.glb",
+      "triangles": 548,
+      "vertices": 1028,
+      "bytes": 69256,
+      "sha256": "2b09427b4c1f12e3",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_echo",
+      "category": "smgs",
+      "path": "models/weapons/smgs/echo.glb",
+      "triangles": 572,
+      "vertices": 1086,
+      "bytes": 84196,
+      "sha256": "2e7ee4c4f9034f8c",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_lynx",
+      "category": "smgs",
+      "path": "models/weapons/smgs/lynx.glb",
+      "triangles": 508,
+      "vertices": 976,
+      "bytes": 81756,
+      "sha256": "a44a622a26cde078",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_vectoris",
+      "category": "smgs",
+      "path": "models/weapons/smgs/vectoris.glb",
+      "triangles": 508,
+      "vertices": 976,
+      "bytes": 80548,
+      "sha256": "3543a21dd8d5b21a",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_scout",
+      "category": "smgs",
+      "path": "models/weapons/smgs/scout.glb",
+      "triangles": 572,
+      "vertices": 1086,
+      "bytes": 91384,
+      "sha256": "39b86b1224630694",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_cinder",
+      "category": "smgs",
+      "path": "models/weapons/smgs/cinder.glb",
+      "triangles": 552,
+      "vertices": 1038,
+      "bytes": 90444,
+      "sha256": "622876b8414e3ef1",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_longshot",
+      "category": "snipers",
+      "path": "models/weapons/snipers/longshot.glb",
+      "triangles": 508,
+      "vertices": 976,
+      "bytes": 81740,
+      "sha256": "c7d3b5b648f4e14d",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_monarch",
+      "category": "snipers",
+      "path": "models/weapons/snipers/monarch.glb",
+      "triangles": 596,
+      "vertices": 1124,
+      "bytes": 93172,
+      "sha256": "da3032b1d7230828",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_horizon",
+      "category": "snipers",
+      "path": "models/weapons/snipers/horizon.glb",
+      "triangles": 596,
+      "vertices": 1124,
+      "bytes": 86460,
+      "sha256": "6acd03449421d2b5",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_glacier",
+      "category": "snipers",
+      "path": "models/weapons/snipers/glacier.glb",
+      "triangles": 596,
+      "vertices": 1124,
+      "bytes": 85704,
+      "sha256": "9443665dc0daaa3b",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_nomad",
+      "category": "snipers",
+      "path": "models/weapons/snipers/nomad.glb",
+      "triangles": 496,
+      "vertices": 952,
+      "bytes": 99916,
+      "sha256": "369bccdf772102aa",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_breach",
+      "category": "shotguns",
+      "path": "models/weapons/shotguns/breach.glb",
+      "triangles": 564,
+      "vertices": 1052,
+      "bytes": 70136,
+      "sha256": "95f48b68c1f19076",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_hammer",
+      "category": "shotguns",
+      "path": "models/weapons/shotguns/hammer.glb",
+      "triangles": 552,
+      "vertices": 1038,
+      "bytes": 82548,
+      "sha256": "3c5916bd4406dc3c",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_maverick",
+      "category": "shotguns",
+      "path": "models/weapons/shotguns/maverick.glb",
+      "triangles": 524,
+      "vertices": 990,
+      "bytes": 103176,
+      "sha256": "fbc2f990428daccc",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_timber",
+      "category": "shotguns",
+      "path": "models/weapons/shotguns/timber.glb",
+      "triangles": 576,
+      "vertices": 1066,
+      "bytes": 105136,
+      "sha256": "a4f85bae11d91f5e",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_archer",
+      "category": "dmrs",
+      "path": "models/weapons/dmrs/archer.glb",
+      "triangles": 520,
+      "vertices": 1000,
+      "bytes": 80832,
+      "sha256": "f27213c264bd726b",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_falconer",
+      "category": "dmrs",
+      "path": "models/weapons/dmrs/falconer.glb",
+      "triangles": 520,
+      "vertices": 1000,
+      "bytes": 82528,
+      "sha256": "524915117567adcd",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_precision",
+      "category": "dmrs",
+      "path": "models/weapons/dmrs/precision.glb",
+      "triangles": 608,
+      "vertices": 1148,
+      "bytes": 93992,
+      "sha256": "83740265a0dd8692",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_bastion",
+      "category": "dmrs",
+      "path": "models/weapons/dmrs/bastion.glb",
+      "triangles": 596,
+      "vertices": 1124,
+      "bytes": 93832,
+      "sha256": "cdf1bfa10b87f9df",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_titan",
+      "category": "lmgs",
+      "path": "models/weapons/lmgs/titan.glb",
+      "triangles": 644,
+      "vertices": 1220,
+      "bytes": 103944,
+      "sha256": "ae800c300dd63f97",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_brute",
+      "category": "lmgs",
+      "path": "models/weapons/lmgs/brute.glb",
+      "triangles": 648,
+      "vertices": 1210,
+      "bytes": 90884,
+      "sha256": "fbe297c5e28e8cca",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_guardian",
+      "category": "lmgs",
+      "path": "models/weapons/lmgs/guardian.glb",
+      "triangles": 692,
+      "vertices": 1272,
+      "bytes": 98944,
+      "sha256": "cd3efb95d9060edb",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_forge",
+      "category": "lmgs",
+      "path": "models/weapons/lmgs/forge.glb",
+      "triangles": 656,
+      "vertices": 1244,
+      "bytes": 104888,
+      "sha256": "cd622f746d8b28b6",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_classic",
+      "category": "pistols",
+      "path": "models/weapons/pistols/classic.glb",
+      "triangles": 124,
+      "vertices": 230,
+      "bytes": 38708,
+      "sha256": "c8543f5634ecd7d1",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_compact",
+      "category": "pistols",
+      "path": "models/weapons/pistols/compact.glb",
+      "triangles": 124,
+      "vertices": 230,
+      "bytes": 51324,
+      "sha256": "d0d03a934ce29ab0",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_marshal",
+      "category": "pistols",
+      "path": "models/weapons/pistols/marshal.glb",
+      "triangles": 148,
+      "vertices": 256,
+      "bytes": 56976,
+      "sha256": "8e54119b3322bf30",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_shadow",
+      "category": "pistols",
+      "path": "models/weapons/pistols/shadow.glb",
+      "triangles": 124,
+      "vertices": 230,
+      "bytes": 35996,
+      "sha256": "aad9563a19d4a86c",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_deputy",
+      "category": "pistols",
+      "path": "models/weapons/pistols/deputy.glb",
+      "triangles": 148,
+      "vertices": 256,
+      "bytes": 56144,
+      "sha256": "45c58b08fc70e405",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_flare",
+      "category": "special",
+      "path": "models/weapons/special/flare.glb",
+      "triangles": 124,
+      "vertices": 196,
+      "bytes": 51068,
+      "sha256": "47353dc531516f94",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_smoke",
+      "category": "special",
+      "path": "models/weapons/special/smoke.glb",
+      "triangles": 172,
+      "vertices": 270,
+      "bytes": 51244,
+      "sha256": "cf083475ecd88395",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_marker",
+      "category": "special",
+      "path": "models/weapons/special/marker.glb",
+      "triangles": 120,
+      "vertices": 196,
+      "bytes": 53432,
+      "sha256": "a5183fbf3c7107ad",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "weapon_decoy",
+      "category": "special",
+      "path": "models/weapons/special/decoy.glb",
+      "triangles": 204,
+      "vertices": 318,
+      "bytes": 75220,
+      "sha256": "96eeee73e350febb",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "attachment_red_dot",
+      "category": "attachments",
+      "path": "models/attachments/red_dot.glb",
+      "triangles": 116,
+      "vertices": 184,
+      "bytes": 34248,
+      "sha256": "6937175b0f073afe",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "attachment_holographic_sight",
+      "category": "attachments",
+      "path": "models/attachments/holographic_sight.glb",
+      "triangles": 36,
+      "vertices": 72,
+      "bytes": 29680,
+      "sha256": "eb09db6a4e8fea7a",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "attachment_scope",
+      "category": "attachments",
+      "path": "models/attachments/scope.glb",
+      "triangles": 312,
+      "vertices": 490,
+      "bytes": 60020,
+      "sha256": "b1e5eaaf71f8c0df",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "attachment_extended_magazine",
+      "category": "attachments",
+      "path": "models/attachments/extended_magazine.glb",
+      "triangles": 60,
+      "vertices": 120,
+      "bytes": 34404,
+      "sha256": "2d94f616b4acfba0",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "attachment_foregrip",
+      "category": "attachments",
+      "path": "models/attachments/foregrip.glb",
+      "triangles": 60,
+      "vertices": 98,
+      "bytes": 33604,
+      "sha256": "5935ea192ad4cbc5",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "attachment_stock",
+      "category": "attachments",
+      "path": "models/attachments/stock.glb",
+      "triangles": 36,
+      "vertices": 72,
+      "bytes": 34824,
+      "sha256": "1ef27542f3065398",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "attachment_suppressor",
+      "category": "attachments",
+      "path": "models/attachments/suppressor.glb",
+      "triangles": 120,
+      "vertices": 184,
+      "bytes": 32696,
+      "sha256": "3d6095a2114b9531",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "attachment_flash_hider",
+      "category": "attachments",
+      "path": "models/attachments/flash_hider.glb",
+      "triangles": 96,
+      "vertices": 170,
+      "bytes": 32636,
+      "sha256": "d3883c16d2cfb500",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "attachment_laser_sight",
+      "category": "attachments",
+      "path": "models/attachments/laser_sight.glb",
+      "triangles": 92,
+      "vertices": 148,
+      "bytes": 40124,
+      "sha256": "31fd4333ffaa6749",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "armor_helmet_lv1",
+      "category": "armor",
+      "path": "models/armor/helmet_lv1.glb",
+      "triangles": 192,
+      "vertices": 294,
+      "bytes": 26604,
+      "sha256": "a75d8e51c2e31681",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "armor_helmet_lv2",
+      "category": "armor",
+      "path": "models/armor/helmet_lv2.glb",
+      "triangles": 228,
+      "vertices": 366,
+      "bytes": 57296,
+      "sha256": "cd2d7c10644c7a26",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "armor_helmet_lv3",
+      "category": "armor",
+      "path": "models/armor/helmet_lv3.glb",
+      "triangles": 264,
+      "vertices": 438,
+      "bytes": 48444,
+      "sha256": "26c2c2e2ed5f9f7f",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "armor_vest_lv1",
+      "category": "armor",
+      "path": "models/armor/vest_lv1.glb",
+      "triangles": 96,
+      "vertices": 192,
+      "bytes": 39184,
+      "sha256": "b8b0d21e461c4e91",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "armor_vest_lv2",
+      "category": "armor",
+      "path": "models/armor/vest_lv2.glb",
+      "triangles": 108,
+      "vertices": 216,
+      "bytes": 46100,
+      "sha256": "02acf084c9775483",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "armor_vest_lv3",
+      "category": "armor",
+      "path": "models/armor/vest_lv3.glb",
+      "triangles": 156,
+      "vertices": 312,
+      "bytes": 54516,
+      "sha256": "ba7834e291a4f3ad",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "backpack_lv1",
+      "category": "backpacks",
+      "path": "models/backpacks/backpack_lv1.glb",
+      "triangles": 48,
+      "vertices": 96,
+      "bytes": 35800,
+      "sha256": "699ee0cb7e630a06",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "backpack_lv2",
+      "category": "backpacks",
+      "path": "models/backpacks/backpack_lv2.glb",
+      "triangles": 72,
+      "vertices": 144,
+      "bytes": 43248,
+      "sha256": "329ec826abb0750e",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "backpack_lv3",
+      "category": "backpacks",
+      "path": "models/backpacks/backpack_lv3.glb",
+      "triangles": 120,
+      "vertices": 218,
+      "bytes": 53404,
+      "sha256": "a9e49d5c16240813",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "medical_medkit",
+      "category": "medical",
+      "path": "models/medical/medkit.glb",
+      "triangles": 48,
+      "vertices": 96,
+      "bytes": 42808,
+      "sha256": "48f03f6dc7c016c7",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "medical_first_aid_kit",
+      "category": "medical",
+      "path": "models/medical/first_aid_kit.glb",
+      "triangles": 36,
+      "vertices": 72,
+      "bytes": 30952,
+      "sha256": "29719711e431ba36",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "medical_bandage",
+      "category": "medical",
+      "path": "models/medical/bandage.glb",
+      "triangles": 76,
+      "vertices": 122,
+      "bytes": 18212,
+      "sha256": "1878fa8376aab358",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "medical_inhaler",
+      "category": "medical",
+      "path": "models/medical/inhaler.glb",
+      "triangles": 60,
+      "vertices": 98,
+      "bytes": 30908,
+      "sha256": "1839824f5c3abc24",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "medical_energy_drink",
+      "category": "medical",
+      "path": "models/medical/energy_drink.glb",
+      "triangles": 128,
+      "vertices": 196,
+      "bytes": 36224,
+      "sha256": "81eaacc3b33ff1ff",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "medical_pain_relief",
+      "category": "medical",
+      "path": "models/medical/pain_relief.glb",
+      "triangles": 112,
+      "vertices": 172,
+      "bytes": 33632,
+      "sha256": "3e944098c13db16e",
+      "status": "verified_procedural_glb"
+    },
+    {
+      "id": "medical_adrenaline_kit",
+      "category": "medical",
+      "path": "models/medical/adrenaline_kit.glb",
+      "triangles": 144,
+      "vertices": 222,
+      "bytes": 54972,
+      "sha256": "9114f65919a77376",
+      "status": "verified_procedural_glb"
+    }
+  ],
+  "textures": [
+    {
+      "name": "gunmetal",
+      "path": "textures/gunmetal_512.png",
+      "resolution": "512x512",
+      "bytes": 165482
+    },
+    {
+      "name": "dark_steel",
+      "path": "textures/dark_steel_512.png",
+      "resolution": "512x512",
+      "bytes": 159272
+    },
+    {
+      "name": "polymer",
+      "path": "textures/polymer_512.png",
+      "resolution": "512x512",
+      "bytes": 228924
+    },
+    {
+      "name": "olive_drab",
+      "path": "textures/olive_drab_512.png",
+      "resolution": "512x512",
+      "bytes": 191654
+    },
+    {
+      "name": "desert_tan",
+      "path": "textures/desert_tan_512.png",
+      "resolution": "512x512",
+      "bytes": 274639
+    },
+    {
+      "name": "walnut",
+      "path": "textures/walnut_512.png",
+      "resolution": "512x512",
+      "bytes": 298667
+    },
+    {
+      "name": "slate_metal",
+      "path": "textures/slate_metal_512.png",
+      "resolution": "512x512",
+      "bytes": 172776
+    },
+    {
+      "name": "optic_glass",
+      "path": "textures/optic_glass_512.png",
+      "resolution": "512x512",
+      "bytes": 4267
+    }
+  ],
+  "audio": [
+    {
+      "id": "audio_viper",
+      "path": "audio/weapons/viper.wav",
+      "durationSec": 0.56,
+      "bytes": 24740
+    },
+    {
+      "id": "audio_falcon",
+      "path": "audio/weapons/falcon.wav",
+      "durationSec": 0.56,
+      "bytes": 24740
+    },
+    {
+      "id": "audio_ranger",
+      "path": "audio/weapons/ranger.wav",
+      "durationSec": 0.56,
+      "bytes": 24740
+    },
+    {
+      "id": "audio_striker",
+      "path": "audio/weapons/striker.wav",
+      "durationSec": 0.56,
+      "bytes": 24740
+    },
+    {
+      "id": "audio_sentinel",
+      "path": "audio/weapons/sentinel.wav",
+      "durationSec": 0.56,
+      "bytes": 24740
+    },
+    {
+      "id": "audio_atlas",
+      "path": "audio/weapons/atlas.wav",
+      "durationSec": 0.56,
+      "bytes": 24740
+    },
+    {
+      "id": "audio_morrow",
+      "path": "audio/weapons/morrow.wav",
+      "durationSec": 0.56,
+      "bytes": 24740
+    },
+    {
+      "id": "audio_sterling",
+      "path": "audio/weapons/sterling.wav",
+      "durationSec": 0.56,
+      "bytes": 24740
+    },
+    {
+      "id": "audio_swift",
+      "path": "audio/weapons/swift.wav",
+      "durationSec": 0.42,
+      "bytes": 18566
+    },
+    {
+      "id": "audio_echo",
+      "path": "audio/weapons/echo.wav",
+      "durationSec": 0.42,
+      "bytes": 18566
+    },
+    {
+      "id": "audio_lynx",
+      "path": "audio/weapons/lynx.wav",
+      "durationSec": 0.42,
+      "bytes": 18566
+    },
+    {
+      "id": "audio_vectoris",
+      "path": "audio/weapons/vectoris.wav",
+      "durationSec": 0.42,
+      "bytes": 18566
+    },
+    {
+      "id": "audio_scout",
+      "path": "audio/weapons/scout.wav",
+      "durationSec": 0.42,
+      "bytes": 18566
+    },
+    {
+      "id": "audio_cinder",
+      "path": "audio/weapons/cinder.wav",
+      "durationSec": 0.42,
+      "bytes": 18566
+    },
+    {
+      "id": "audio_longshot",
+      "path": "audio/weapons/longshot.wav",
+      "durationSec": 0.95,
+      "bytes": 41938
+    },
+    {
+      "id": "audio_monarch",
+      "path": "audio/weapons/monarch.wav",
+      "durationSec": 0.95,
+      "bytes": 41938
+    },
+    {
+      "id": "audio_horizon",
+      "path": "audio/weapons/horizon.wav",
+      "durationSec": 0.95,
+      "bytes": 41938
+    },
+    {
+      "id": "audio_glacier",
+      "path": "audio/weapons/glacier.wav",
+      "durationSec": 0.95,
+      "bytes": 41938
+    },
+    {
+      "id": "audio_nomad",
+      "path": "audio/weapons/nomad.wav",
+      "durationSec": 0.95,
+      "bytes": 41938
+    },
+    {
+      "id": "audio_breach",
+      "path": "audio/weapons/breach.wav",
+      "durationSec": 0.78,
+      "bytes": 34442
+    },
+    {
+      "id": "audio_hammer",
+      "path": "audio/weapons/hammer.wav",
+      "durationSec": 0.78,
+      "bytes": 34442
+    },
+    {
+      "id": "audio_maverick",
+      "path": "audio/weapons/maverick.wav",
+      "durationSec": 0.78,
+      "bytes": 34442
+    },
+    {
+      "id": "audio_timber",
+      "path": "audio/weapons/timber.wav",
+      "durationSec": 0.78,
+      "bytes": 34442
+    },
+    {
+      "id": "audio_archer",
+      "path": "audio/weapons/archer.wav",
+      "durationSec": 0.72,
+      "bytes": 31796
+    },
+    {
+      "id": "audio_falconer",
+      "path": "audio/weapons/falconer.wav",
+      "durationSec": 0.72,
+      "bytes": 31796
+    },
+    {
+      "id": "audio_precision",
+      "path": "audio/weapons/precision.wav",
+      "durationSec": 0.72,
+      "bytes": 31796
+    },
+    {
+      "id": "audio_bastion",
+      "path": "audio/weapons/bastion.wav",
+      "durationSec": 0.72,
+      "bytes": 31796
+    },
+    {
+      "id": "audio_titan",
+      "path": "audio/weapons/titan.wav",
+      "durationSec": 0.62,
+      "bytes": 27386
+    },
+    {
+      "id": "audio_brute",
+      "path": "audio/weapons/brute.wav",
+      "durationSec": 0.62,
+      "bytes": 27386
+    },
+    {
+      "id": "audio_guardian",
+      "path": "audio/weapons/guardian.wav",
+      "durationSec": 0.62,
+      "bytes": 27386
+    },
+    {
+      "id": "audio_forge",
+      "path": "audio/weapons/forge.wav",
+      "durationSec": 0.62,
+      "bytes": 27386
+    },
+    {
+      "id": "audio_classic",
+      "path": "audio/weapons/classic.wav",
+      "durationSec": 0.45,
+      "bytes": 19888
+    },
+    {
+      "id": "audio_compact",
+      "path": "audio/weapons/compact.wav",
+      "durationSec": 0.45,
+      "bytes": 19888
+    },
+    {
+      "id": "audio_marshal",
+      "path": "audio/weapons/marshal.wav",
+      "durationSec": 0.45,
+      "bytes": 19888
+    },
+    {
+      "id": "audio_shadow",
+      "path": "audio/weapons/shadow.wav",
+      "durationSec": 0.45,
+      "bytes": 19888
+    },
+    {
+      "id": "audio_deputy",
+      "path": "audio/weapons/deputy.wav",
+      "durationSec": 0.45,
+      "bytes": 19888
+    },
+    {
+      "id": "audio_flare",
+      "path": "audio/weapons/flare.wav",
+      "durationSec": 0.85,
+      "bytes": 37528
+    },
+    {
+      "id": "audio_smoke",
+      "path": "audio/weapons/smoke.wav",
+      "durationSec": 0.85,
+      "bytes": 37528
+    },
+    {
+      "id": "audio_marker",
+      "path": "audio/weapons/marker.wav",
+      "durationSec": 0.85,
+      "bytes": 37528
+    },
+    {
+      "id": "audio_decoy",
+      "path": "audio/weapons/decoy.wav",
+      "durationSec": 0.85,
+      "bytes": 37528
+    },
+    {
+      "id": "equip_rifle",
+      "path": "audio/equipment/equip_rifle.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    },
+    {
+      "id": "unequip_rifle",
+      "path": "audio/equipment/unequip_rifle.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    },
+    {
+      "id": "reload_standard",
+      "path": "audio/equipment/reload_standard.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    },
+    {
+      "id": "empty_click",
+      "path": "audio/equipment/empty_click.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    },
+    {
+      "id": "inspect_handle",
+      "path": "audio/equipment/inspect_handle.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    },
+    {
+      "id": "switch_weapon",
+      "path": "audio/equipment/switch_weapon.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    },
+    {
+      "id": "item_pickup",
+      "path": "audio/inventory/item_pickup.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    },
+    {
+      "id": "item_drop",
+      "path": "audio/inventory/item_drop.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    },
+    {
+      "id": "armor_equip",
+      "path": "audio/inventory/armor_equip.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    },
+    {
+      "id": "medical_use",
+      "path": "audio/inventory/medical_use.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    },
+    {
+      "id": "tab_select",
+      "path": "audio/ui/tab_select.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    },
+    {
+      "id": "attach_mount",
+      "path": "audio/ui/attach_mount.wav",
+      "durationSec": 0.28,
+      "bytes": 12392
+    }
+  ],
+  "icons": [
+    "icons/weapon_viper.svg",
+    "icons/weapon_falcon.svg",
+    "icons/weapon_ranger.svg",
+    "icons/weapon_striker.svg",
+    "icons/weapon_sentinel.svg",
+    "icons/weapon_atlas.svg",
+    "icons/weapon_morrow.svg",
+    "icons/weapon_sterling.svg",
+    "icons/weapon_swift.svg",
+    "icons/weapon_echo.svg",
+    "icons/weapon_lynx.svg",
+    "icons/weapon_vectoris.svg",
+    "icons/weapon_scout.svg",
+    "icons/weapon_cinder.svg",
+    "icons/weapon_longshot.svg",
+    "icons/weapon_monarch.svg",
+    "icons/weapon_horizon.svg",
+    "icons/weapon_glacier.svg",
+    "icons/weapon_nomad.svg",
+    "icons/weapon_breach.svg",
+    "icons/weapon_hammer.svg",
+    "icons/weapon_maverick.svg",
+    "icons/weapon_timber.svg",
+    "icons/weapon_archer.svg",
+    "icons/weapon_falconer.svg",
+    "icons/weapon_precision.svg",
+    "icons/weapon_bastion.svg",
+    "icons/weapon_titan.svg",
+    "icons/weapon_brute.svg",
+    "icons/weapon_guardian.svg",
+    "icons/weapon_forge.svg",
+    "icons/weapon_classic.svg",
+    "icons/weapon_compact.svg",
+    "icons/weapon_marshal.svg",
+    "icons/weapon_shadow.svg",
+    "icons/weapon_deputy.svg",
+    "icons/weapon_flare.svg",
+    "icons/weapon_smoke.svg",
+    "icons/weapon_marker.svg",
+    "icons/weapon_decoy.svg",
+    "icons/attachment_red_dot.svg",
+    "icons/attachment_holographic_sight.svg",
+    "icons/attachment_scope.svg",
+    "icons/attachment_extended_magazine.svg",
+    "icons/attachment_foregrip.svg",
+    "icons/attachment_stock.svg",
+    "icons/attachment_suppressor.svg",
+    "icons/attachment_flash_hider.svg",
+    "icons/attachment_laser_sight.svg",
+    "icons/armor_helmet_lv1.svg",
+    "icons/armor_helmet_lv2.svg",
+    "icons/armor_helmet_lv3.svg",
+    "icons/armor_vest_lv1.svg",
+    "icons/armor_vest_lv2.svg",
+    "icons/armor_vest_lv3.svg",
+    "icons/helmet_repair_kit.svg",
+    "icons/vest_repair_kit.svg",
+    "icons/no_backpack.svg",
+    "icons/backpack_lv1.svg",
+    "icons/backpack_lv2.svg",
+    "icons/backpack_lv3.svg",
+    "icons/medical_medkit.svg",
+    "icons/medical_first_aid_kit.svg",
+    "icons/medical_bandage.svg",
+    "icons/medical_inhaler.svg",
+    "icons/medical_energy_drink.svg",
+    "icons/medical_pain_relief.svg",
+    "icons/medical_adrenaline_kit.svg",
+    "icons/ar_ammo.svg",
+    "icons/smg_ammo.svg",
+    "icons/sniper_ammo.svg",
+    "icons/shotgun_ammo.svg",
+    "icons/pistol_ammo.svg",
+    "icons/dmr_ammo.svg",
+    "icons/lmg_ammo.svg",
+    "icons/ui_arsenal.svg"
+  ],
+  "summary": {
+    "totalModels": 65,
+    "uniqueModelHashes": 65,
+    "totalTriangles": 21716,
+    "totalGlbBytes": 4211756,
+    "totalTextures": 8,
+    "totalAudioFiles": 52,
+    "totalIcons": 76
+  }
+}

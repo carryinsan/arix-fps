@@ -20,6 +20,8 @@ export class VeyraRenderer {
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = quality.shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = quality.shadowsEnabled;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.pixelRatioMax));
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
 
@@ -30,6 +32,16 @@ export class VeyraRenderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.pixelRatioMax));
     this.renderer.shadowMap.enabled = quality.shadowsEnabled;
     this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  public setDynamicPixelRatio(ratio: number): void {
+    this.renderer.setPixelRatio(Math.max(0.65, Math.min(2.0, ratio)));
+  }
+
+  public markShadowMapDirty(): void {
+    if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
   }
 
   public resize(width: number, height: number): void {

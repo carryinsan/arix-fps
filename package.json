@@ -1,6 +1,6 @@
 {
   "name": "veyra-map-explorer",
-  "version": "3.9.0",
+  "version": "4.0.0",
   "private": true,
   "description": "VEYRA v3.9.0 \u2014 Verified Full-Traversal & Interior Architecture Edition (Three.js + Rapier 3D + Vite)",
   "type": "module",

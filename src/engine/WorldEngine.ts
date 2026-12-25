@@ -23,6 +23,9 @@ import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { ExplorerController } from '../controls/ExplorerController';
 import { OrbitInspector } from '../controls/OrbitInspector';
 import { PerformanceMonitor } from '../quality/PerformanceMonitor';
+import { AdaptivePerformanceGovernor } from '../quality/AdaptivePerformanceGovernor';
+import { InventoryManager } from '../arsenal/inventory/inventorySystem';
+import { WorldLootManager, type WorldLootSpawn } from '../world/loot/LootSystem';
 import { BenchmarkRunner, type BenchmarkReport } from '../quality/BenchmarkRunner';
 import { getMemoryDisposalStats } from '../quality/MemoryManager';
 import type { POIDefinition } from '../world/locations/poi.data';
@@ -72,6 +75,10 @@ export class WorldEngine {
   public readonly physics: PhysicsWorld;
   public readonly controller: ExplorerController;
   public readonly orbitInspector: OrbitInspector;
+  public readonly inventory: InventoryManager;
+  public readonly loot: WorldLootManager;
+  public readonly perfGovernor: AdaptivePerformanceGovernor;
+  public onNearbyLootChange?: (nearest: WorldLootSpawn | null) => void;
 
   private readonly chunkStreamer: ChunkStreamer;
   private readonly contentStreamer: WorldContentStreamer;
@@ -90,14 +97,18 @@ export class WorldEngine {
   private elapsed = 0;
   private physicsAccumulator = 0;
   private telemetryTimer = 0;
+  private lastNearestLootId: string | null = null;
+  private currentNearestLoot: WorldLootSpawn | null = null;
   private onTelemetry?: (t: EngineTelemetry) => void;
 
   constructor(
     container: HTMLElement,
-    initialPreset: QualityPreset = 'medium',
+    initialPreset?: QualityPreset,
     onPointerLockChange?: (locked: boolean) => void
   ) {
-    this.quality = { ...QUALITY_PRESETS[initialPreset] };
+    this.perfGovernor = new AdaptivePerformanceGovernor();
+    const resolvedPreset = initialPreset ?? this.perfGovernor.getRecommendedPreset();
+    this.quality = { ...QUALITY_PRESETS[resolvedPreset] };
     this.scene = new THREE.Scene();
     this.heightmap = new VeyraHeightmap(202607);
     this.perfMonitor = new PerformanceMonitor();
@@ -150,6 +161,11 @@ export class WorldEngine {
 
     this.weatherSystem = new WeatherSystem();
     this.scene.add(this.weatherSystem.group);
+
+    this.inventory = new InventoryManager();
+    this.loot = new WorldLootManager(this.heightmap);
+    this.loot.setCullDistance(this.perfGovernor.getTelemetry().lootCullMeters);
+    this.scene.add(this.loot.group);
 
     this.controller = new ExplorerController(
       this.veyraCamera.camera,
@@ -367,6 +383,24 @@ export class WorldEngine {
     );
 
     this.weatherSystem.update(camPos, regionId, dt);
+
+    const perfStep = this.perfGovernor.recordFrame(dt, this.quality.pixelRatioMax);
+    if (perfStep.changed) {
+      this.veyraRenderer.setDynamicPixelRatio(perfStep.targetPixelRatio);
+      this.loot.setCullDistance(perfStep.lootCullMeters);
+    }
+    if (perfStep.shouldUpdateShadows) {
+      this.veyraRenderer.markShadowMapDirty();
+    }
+
+    const playerPos = this.mode === 'first-person' ? this.physics.getPlayerPosition() : focusPos;
+    const nearest = this.loot.update(playerPos.x, playerPos.y, playerPos.z, dt);
+    this.currentNearestLoot = nearest;
+    const nearestId = nearest ? nearest.id : null;
+    if (nearestId !== this.lastNearestLootId) {
+      this.lastNearestLootId = nearestId;
+      this.onNearbyLootChange?.(nearest);
+    }
     this.waterSystem.update(
       this.elapsed,
       this.lighting.sunDirection,
@@ -444,6 +478,17 @@ export class WorldEngine {
     this.veyraRenderer.resize(w, h);
   };
 
+  public pickupNearestLoot(): { ok: boolean; message: string } | null {
+    if (!this.currentNearestLoot) return null;
+    const res = this.loot.pickupItem(this.currentNearestLoot, this.inventory);
+    if (res.ok) {
+      this.currentNearestLoot = null;
+      this.lastNearestLootId = null;
+      this.onNearbyLootChange?.(null);
+    }
+    return res;
+  }
+
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.handleResize);
@@ -454,6 +499,7 @@ export class WorldEngine {
     this.waterSystem.dispose();
     this.infrastructure.dispose();
     this.vegetation.dispose();
+    this.loot.dispose();
     this.weatherSystem.dispose();
     this.regionSystem.dispose();
     this.lighting.dispose();

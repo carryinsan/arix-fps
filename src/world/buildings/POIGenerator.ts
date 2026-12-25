@@ -60,6 +60,8 @@ export class POIGenerator {
       }
     }
 
+    b.optimizeStaticBatches(new Set(animatedObjects.map((a) => a.obj)));
+
     return {
       poiId: poi.id,
       group: b.group,

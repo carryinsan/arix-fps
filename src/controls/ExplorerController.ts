@@ -5,12 +5,14 @@ import type { CameraMode } from '../characters/CharacterTypes';
 import type { LocomotionInput } from '../characters/CharacterAnimator';
 
 /**
- * VEYRA V5.0 Unified Third-Person / First-Person Explorer & Combat Controller:
- * - Default Third-Person over-the-shoulder camera so you see your sculpted ARIX character
- *   holding and firing equipped weapons, with instant [V] toggle to First-Person Viewmodel!
+ * VEYRA V9.0 Unified Third-Person / First-Person Explorer & Squad Combat Controller:
+ * - Default Third-Person over-the-shoulder camera with instant [V] toggle to First-Person Viewmodel.
+ * - Instant [1] Primary, [2] Secondary, [3] Sidearm weapon switching.
+ * - Hold [E] for 5.0s teammate revive / Shop / Launch Pad / Loot interaction.
+ * - Knocked crawl mode (1.8 m/s crawl, disables jump/fire/aim while downed).
+ * - Full 360° mouse free-look orbit camera while riding the Drop Plane or skydiving.
  * - Backed by ONE authoritative Rapier 3D capsule with hard solid roads, strict anti-flying
  *   downhill stability, radial anti-lock depenetration, and [U] emergency unstuck.
- * - Supports Left-Click / [G] weapon firing, [R] reload, and camera recoil pitch kick.
  */
 export class ExplorerController {
   private readonly camera: THREE.PerspectiveCamera;
@@ -22,10 +24,13 @@ export class ExplorerController {
   private cameraMode: CameraMode = 'third-person';
   private yaw = 0;
   private pitch = -0.06;
+  private planeOrbitYaw = 0.72;
+  private planeOrbitPitch = 0.28;
   private verticalVelocity = 0;
   private horizontalSpeed = 0;
   private grounded = false;
   private crouching = false;
+  private knockedMode = false;
   private jumpCooldown = 0;
   private sensitivity = 0.0021;
   private fireHeld = false;
@@ -45,6 +50,7 @@ export class ExplorerController {
   public onGlooWallRequest?: () => void;
   public onPlaneJumpRequest?: () => void;
   public onQuickHealRequest?: () => void;
+  public onWeaponSlotSelect?: (slot: 'primary' | 'secondary' | 'sidearm') => void;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -102,12 +108,28 @@ export class ExplorerController {
     return next;
   }
 
+  public setKnockedMode(knocked: boolean): void {
+    this.knockedMode = knocked;
+    if (knocked) {
+      this.fireHeld = false;
+      this.aimHeld = false;
+    }
+  }
+
+  public isKnockedMode(): boolean {
+    return this.knockedMode;
+  }
+
+  public isHoldingInteract(): boolean {
+    return this.active && !this.knockedMode && this.keys.has('KeyE');
+  }
+
   public isFirePressed(): boolean {
-    return this.active && (this.fireHeld || this.keys.has('KeyG'));
+    return this.active && !this.knockedMode && (this.fireHeld || this.keys.has('KeyG'));
   }
 
   public isAiming(): boolean {
-    return this.active && this.aimHeld;
+    return this.active && !this.knockedMode && this.aimHeld;
   }
 
   public setBaseFov(fov: number): void {
@@ -122,13 +144,18 @@ export class ExplorerController {
     return this.autoLockBody;
   }
 
-  /** Smoothly zooms camera FOV according to active weapon default scope (8x/4x/2x/1x) when Right-Click ADS is held. */
+  /** Locks ground movement while riding the Drop Plane or skydiving/gliding. */
   public setAerialLocked(locked: boolean): void {
     this.aerialLocked = locked;
     if (locked) {
       this.verticalVelocity = 0;
       this.grounded = false;
     }
+  }
+
+  /** Full 360° free-look orbit angles for the Drop Plane & Skydiving camera. */
+  public getPlaneOrbitAngles(): { yaw: number; pitch: number } {
+    return { yaw: this.planeOrbitYaw, pitch: this.planeOrbitPitch };
   }
 
   public getEffectiveSensitivity(): number {
@@ -140,7 +167,13 @@ export class ExplorerController {
   }
 
   public isSprinting(): boolean {
-    return this.active && !this.crouching && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && this.horizontalSpeed > 4.2;
+    return (
+      this.active &&
+      !this.knockedMode &&
+      !this.crouching &&
+      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
+      this.horizontalSpeed > 4.2
+    );
   }
 
   public triggerCameraPunch(intensity: number): void {
@@ -166,7 +199,7 @@ export class ExplorerController {
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 0.45);
     this.punchPitch = Math.max(0, this.punchPitch - dt * 0.55);
     const sprintFovBonus = !this.aimHeld && this.isSprinting() ? 6.0 : 0;
-    const targetFov = this.aimHeld
+    const targetFov = this.aimHeld && !this.knockedMode
       ? Math.max(9, scopeZoom <= 1 ? this.baseFov * 0.82 : this.baseFov / scopeZoom)
       : this.baseFov + sprintFovBonus;
     const next = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 14));
@@ -178,6 +211,7 @@ export class ExplorerController {
 
   /** Smoothly locks aim onto an enemy bot's BODY center (never head) when Settings -> Auto-Lock is ON. */
   public applyAutoLockAim(bodyWorldPos: THREE.Vector3, dt: number): void {
+    if (this.knockedMode) return;
     const dx = bodyWorldPos.x - this.camera.position.x;
     const dy = bodyWorldPos.y - this.camera.position.y;
     const dz = bodyWorldPos.z - this.camera.position.z;
@@ -207,7 +241,6 @@ export class ExplorerController {
     this.camera.position.copy(camPos);
     this.camera.lookAt(lookAtPos);
   }
-
 
   public applyRecoilKick(recoilStrength: number): void {
     this.pitch = Math.min(Math.PI * 0.45, this.pitch + recoilStrength * 0.032);
@@ -264,7 +297,7 @@ export class ExplorerController {
       speedMetersPerSec: this.horizontalSpeed,
       grounded: this.grounded,
       verticalVelocity: this.verticalVelocity,
-      crouching: this.crouching,
+      crouching: this.crouching || this.knockedMode,
       turningRate: 0
     };
   }
@@ -290,11 +323,14 @@ export class ExplorerController {
       (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
 
-    const speed = this.crouching
-      ? WORLD_CONFIG.walkSpeed * 0.55
-      : this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
-        ? WORLD_CONFIG.sprintSpeed
-        : WORLD_CONFIG.walkSpeed;
+    // Knocked down: slow crawl only (1.8 m/s), no sprint or jump!
+    const speed = this.knockedMode
+      ? 1.8
+      : this.crouching
+        ? WORLD_CONFIG.walkSpeed * 0.55
+        : this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
+          ? WORLD_CONFIG.sprintSpeed
+          : WORLD_CONFIG.walkSpeed;
 
     let moveX = 0;
     let moveZ = 0;
@@ -311,7 +347,7 @@ export class ExplorerController {
     if (this.grounded) {
       // Strong downward grounding force prevents launching/flying on downhill slopes
       this.verticalVelocity = -3.4;
-      if (this.keys.has('Space') && this.jumpCooldown <= 0) {
+      if (!this.knockedMode && this.keys.has('Space') && this.jumpCooldown <= 0) {
         this.verticalVelocity = WORLD_CONFIG.jumpVelocity;
         this.grounded = false;
         this.jumpCooldown = 0.30;
@@ -339,10 +375,11 @@ export class ExplorerController {
 
   private syncCamera(): void {
     const pos = this.physics.getPlayerPosition();
+    const postureDrop = this.knockedMode ? 0.82 : this.crouching ? 0.42 : 0;
     const eyeOffset =
       WORLD_CONFIG.playerEyeHeight -
       (WORLD_CONFIG.playerHalfHeight + WORLD_CONFIG.playerRadius) -
-      (this.crouching ? 0.42 : 0);
+      postureDrop;
 
     if (this.cameraMode === 'first-person') {
       this.camera.position.set(pos.x, pos.y + eyeOffset, pos.z);
@@ -353,14 +390,13 @@ export class ExplorerController {
     }
 
     // Third-Person over-the-shoulder tactical camera
-    const followDist = 3.25;
+    const followDist = this.knockedMode ? 2.75 : 3.25;
     const shoulderX = 0.46;
     const cosP = Math.cos(this.pitch);
     const sinP = Math.sin(this.pitch);
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
 
-    // Camera sits behind (+forward_back) and slightly right of the player's shoulder
     const camX = pos.x + sinY * cosP * followDist + cosY * shoulderX;
     const camZ = pos.z + cosY * cosP * followDist - sinY * shoulderX;
     const desiredY = pos.y + eyeOffset + 0.22 - sinP * followDist;
@@ -387,7 +423,7 @@ export class ExplorerController {
     if (this.aerialLocked) {
       const ignored =
         e.code === 'Escape' ||
-        e.code.startsWith('F') && e.code.length > 1 ||
+        (e.code.startsWith('F') && e.code.length > 1) ||
         e.code.startsWith('Shift') ||
         e.code.startsWith('Control') ||
         e.code.startsWith('Alt') ||
@@ -400,17 +436,23 @@ export class ExplorerController {
       return;
     }
 
-    if (e.code === 'KeyV') {
+    if (e.code === 'Digit1') {
+      this.onWeaponSlotSelect?.('primary');
+    } else if (e.code === 'Digit2') {
+      this.onWeaponSlotSelect?.('secondary');
+    } else if (e.code === 'Digit3') {
+      this.onWeaponSlotSelect?.('sidearm');
+    } else if (e.code === 'KeyV') {
       this.toggleCameraMode();
-    } else if (e.code === 'KeyC') {
+    } else if (e.code === 'KeyC' && !this.knockedMode) {
       this.crouching = !this.crouching;
-    } else if (e.code === 'KeyR') {
+    } else if (e.code === 'KeyR' && !this.knockedMode) {
       this.onReloadRequest?.();
-    } else if (e.code === 'KeyF') {
+    } else if (e.code === 'KeyF' && !this.knockedMode) {
       e.preventDefault();
       e.stopPropagation();
       if (!e.repeat) this.onGlooWallRequest?.();
-    } else if (e.code === 'KeyQ') {
+    } else if (e.code === 'KeyQ' && !this.knockedMode) {
       e.preventDefault();
       if (!e.repeat) this.onQuickHealRequest?.();
     } else if (e.code === 'KeyU') {
@@ -429,7 +471,7 @@ export class ExplorerController {
   };
 
   private readonly handleMouseDown = (e: MouseEvent): void => {
-    if (!this.active) return;
+    if (!this.active || this.knockedMode) return;
     const onCanvas = this.pointerLocked || e.target === this.domElement || this.domElement.contains(e.target as Node);
     if (!onCanvas) return;
     if (e.button === 0) {
@@ -451,11 +493,20 @@ export class ExplorerController {
   private readonly handleBlur = (): void => {
     this.keys.clear();
     this.fireHeld = false;
-      this.aimHeld = false;
+    this.aimHeld = false;
   };
 
   private readonly handleMouseMove = (e: MouseEvent): void => {
-    if (!this.active || !this.pointerLocked) return;
+    if (!this.active) return;
+    // 360° free-look orbit while riding the Drop Plane or skydiving (works with pointer lock or mouse drag)
+    if (this.aerialLocked) {
+      if (this.pointerLocked || (e.buttons & 1) !== 0 || (e.buttons & 2) !== 0) {
+        this.planeOrbitYaw -= e.movementX * 0.0042;
+        this.planeOrbitPitch = Math.max(-0.35, Math.min(1.15, this.planeOrbitPitch + e.movementY * 0.0036));
+      }
+      return;
+    }
+    if (!this.pointerLocked) return;
     const effSens = this.getEffectiveSensitivity();
     this.yaw -= e.movementX * effSens;
     this.pitch -= e.movementY * effSens;

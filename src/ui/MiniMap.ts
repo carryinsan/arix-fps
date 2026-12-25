@@ -6,6 +6,13 @@ export interface RadarEnemyDot {
   x: number;
   z: number;
   alive: boolean;
+  isTeammate?: boolean;
+  state?: 'alive' | 'knocked' | 'dead';
+}
+
+export interface RadarPoint {
+  x: number;
+  z: number;
 }
 
 export interface RadarSafeZone {
@@ -18,7 +25,7 @@ export interface RadarSafeZone {
 /**
  * Corner tactical minimap rendered during gameplay (top-left, completely unobstructed),
  * centered on the player with heading cone, nearby POIs, advancing Safe Zone ring,
- * and clean, uncongested enemy radar dots for all 199 bots.
+ * gold Map Shop squares, cyan Launch Pad rings, cyan Squad Teammates, and uncongested red enemy dots.
  */
 export class MiniMap {
   private readonly canvas: HTMLCanvasElement;
@@ -39,7 +46,9 @@ export class MiniMap {
     headingDeg: number,
     targetPoi: POIDefinition | null,
     safeZone?: RadarSafeZone,
-    enemies?: readonly RadarEnemyDot[]
+    combatants?: readonly RadarEnemyDot[],
+    shops?: readonly RadarPoint[],
+    launchPads?: readonly RadarPoint[]
   ): void {
     const ctx = this.ctx;
     const w = this.canvas.width;
@@ -51,7 +60,7 @@ export class MiniMap {
 
     // Zoomed crop around player (~900m radius visible)
     const viewMeters = 1800;
-    const scale = w / viewMeters; // pixels per metre
+    const scale = w / viewMeters;
     const { u, v } = worldToNormalizedMap(px, pz);
     const fullMapPx = WORLD_CONFIG.sizeMeters * scale;
 
@@ -71,6 +80,8 @@ export class MiniMap {
       fullMapPx
     );
 
+    const maxR = cx - 4;
+
     // Draw nearby POI dots
     for (const poi of POI_DATA) {
       const dx = (poi.x - px) * scale;
@@ -79,12 +90,40 @@ export class MiniMap {
 
       const isTarget = targetPoi?.id === poi.id;
       ctx.beginPath();
-      ctx.arc(cx + dx, cy + dz, isTarget ? 4.2 : 2.6, 0, Math.PI * 2);
+      ctx.arc(cx + dx, cy + dz, isTarget ? 4.0 : 2.3, 0, Math.PI * 2);
       ctx.fillStyle = isTarget ? '#facc15' : REGIONS[poi.region].accentColor;
       ctx.fill();
       ctx.strokeStyle = '#081018';
       ctx.lineWidth = 1.0;
       ctx.stroke();
+    }
+
+    // Glowing Map Shops (gold squares)
+    if (shops && shops.length > 0) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < shops.length; i++) {
+        const dx = (shops[i].x - px) * scale;
+        const dz = (shops[i].z - pz) * scale;
+        if (dx * dx + dz * dz > maxR * maxR) continue;
+        ctx.fillRect(cx + dx - 3, cy + dz - 3, 6, 6);
+        ctx.strokeRect(cx + dx - 3, cy + dz - 3, 6, 6);
+      }
+    }
+
+    // Glowing Launch Pads (cyan rings)
+    if (launchPads && launchPads.length > 0) {
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < launchPads.length; i++) {
+        const dx = (launchPads[i].x - px) * scale;
+        const dz = (launchPads[i].z - pz) * scale;
+        if (dx * dx + dz * dz > maxR * maxR) continue;
+        ctx.beginPath();
+        ctx.arc(cx + dx, cy + dz, 3.3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
 
     // Waypoint bearing line to selected landmark
@@ -113,19 +152,38 @@ export class MiniMap {
       ctx.stroke();
     }
 
-    // Clean, small, uncongested enemy radar dots (1.9px radius)
-    if (enemies && enemies.length > 0) {
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.92)';
-      const maxR = cx - 4;
-      for (let i = 0; i < enemies.length; i++) {
-        const e = enemies[i];
-        if (!e.alive) continue;
+    // Enemy red dots & Squad Teammate cyan dots
+    if (combatants && combatants.length > 0) {
+      // Enemies first (small crisp 1.7px red dots so 400P never looks congested)
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
+      for (let i = 0; i < combatants.length; i++) {
+        const e = combatants[i];
+        if (!e.alive || e.isTeammate) continue;
         const dx = (e.x - px) * scale;
         const dz = (e.z - pz) * scale;
         if (dx * dx + dz * dz > maxR * maxR) continue;
         ctx.beginPath();
-        ctx.arc(cx + dx, cy + dz, 1.9, 0, Math.PI * 2);
+        ctx.arc(cx + dx, cy + dz, 1.7, 0, Math.PI * 2);
         ctx.fill();
+      }
+
+      // Squad Teammates on top (larger cyan dots, amber if knocked)
+      for (let i = 0; i < combatants.length; i++) {
+        const t = combatants[i];
+        if (!t.alive || !t.isTeammate) continue;
+        const dx = (t.x - px) * scale;
+        const dz = (t.z - pz) * scale;
+        const clampedD = Math.hypot(dx, dz);
+        const factor = clampedD > maxR ? maxR / clampedD : 1;
+        const tx = cx + dx * factor;
+        const ty = cy + dz * factor;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 3.6, 0, Math.PI * 2);
+        ctx.fillStyle = t.state === 'knocked' ? '#f59e0b' : '#22d3ee';
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
       }
     }
 

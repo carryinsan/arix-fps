@@ -55,7 +55,6 @@ export function renderTopographicBaseCanvas(
       const idx = (py * resolution + px) * 4;
 
       if (h <= WORLD_CONFIG.seaLevel) {
-        // Bathymetric ocean shading
         const depthT = Math.min(1, Math.abs(h) / 28);
         img.data[idx] = Math.round(18 + (1 - depthT) * 26);
         img.data[idx + 1] = Math.round(44 + (1 - depthT) * 58);
@@ -66,16 +65,13 @@ export function renderTopographicBaseCanvas(
         const reg = heightmap.getDominantRegion(wx, wz);
         const base = regionRgb[reg];
 
-        // Directional NW hillshade
         const shade = Math.max(0.55, Math.min(1.25, 0.78 + (n.x * -0.55 + n.z * -0.55 + n.y * 0.45) * 0.5));
         const elevLift = Math.min(1, h / 650) * 58;
 
-        // Crisp 50m topographic elevation contour lines
         const contourMod = h % 50;
         const isContour = contourMod < 2.2 || contourMod > 47.8;
         const contourFactor = isContour ? 0.78 : 1.0;
 
-        // Snow cap highlight above 450m
         const snowMix = h > 440 ? Math.min(0.65, (h - 440) / 180) : 0;
 
         let r = (base[0] * 0.72 + elevLift) * shade * contourFactor;
@@ -86,7 +82,6 @@ export function renderTopographicBaseCanvas(
         g = g * (1 - snowMix) + 242 * snowMix;
         b = b * (1 - snowMix) + 248 * snowMix;
 
-        // Crisp coastline highlight
         if (h < 3.2) {
           r = 212;
           g = 198;
@@ -113,7 +108,7 @@ export interface WorldOverviewCallbacks {
 
 /**
  * Interactive Mode A: Full Island Overview Map with pan, zoom, 5 region overlays,
- * roads, railway, rivers, elevation contours, coordinate readout, and 20 clickable POI markers.
+ * roads, railway, rivers, Safe Zone, Map Shops, Launch Pads, Squad Teammates, and 400P enemy dots.
  */
 export class WorldOverview {
   private readonly canvas: HTMLCanvasElement;
@@ -135,7 +130,9 @@ export class WorldOverview {
   private hoveredPoiId: string | null = null;
   private activeRegionFilter: RegionId | 'all' = 'all';
   private playerPos: { x: number; z: number } = { x: 0, z: 0 };
-  private radarEnemies: readonly { x: number; z: number; alive: boolean }[] = [];
+  private radarCombatants: readonly { x: number; z: number; alive: boolean; isTeammate?: boolean; state?: 'alive' | 'knocked' | 'dead' }[] = [];
+  private radarShops: readonly { x: number; z: number }[] = [];
+  private radarLaunchPads: readonly { x: number; z: number }[] = [];
   private radarSafeZone: { centerX: number; centerZ: number; radius: number; active: boolean } | null = null;
   private visible = true;
 
@@ -193,11 +190,15 @@ export class WorldOverview {
   }
 
   public setMatchRadar(
-    enemies: readonly { x: number; z: number; alive: boolean }[],
-    safeZone: { centerX: number; centerZ: number; radius: number; active: boolean } | null
+    combatants: readonly { x: number; z: number; alive: boolean; isTeammate?: boolean; state?: 'alive' | 'knocked' | 'dead' }[],
+    safeZone: { centerX: number; centerZ: number; radius: number; active: boolean } | null,
+    shops: readonly { x: number; z: number }[] = [],
+    launchPads: readonly { x: number; z: number }[] = []
   ): void {
-    this.radarEnemies = enemies;
+    this.radarCombatants = combatants;
     this.radarSafeZone = safeZone;
+    this.radarShops = shops;
+    this.radarLaunchPads = launchPads;
   }
 
   public resetView(): void {
@@ -259,11 +260,9 @@ export class WorldOverview {
     const left = w * 0.5 - mapSize * 0.5 + this.panX;
     const top = h * 0.5 - mapSize * 0.5 + this.panY;
 
-    // Deep maritime background
     ctx.fillStyle = '#091826';
     ctx.fillRect(0, 0, w, h);
 
-    // Draw live topographic map texture
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(left, top, mapSize, mapSize, 12);
@@ -290,7 +289,7 @@ export class WorldOverview {
       ctx.stroke();
     }
 
-    // Draw River System
+    // River System
     ctx.strokeStyle = 'rgba(69, 186, 224, 0.85)';
     ctx.lineWidth = Math.max(2, 3.2 * this.zoom);
     ctx.lineCap = 'round';
@@ -303,7 +302,7 @@ export class WorldOverview {
     });
     ctx.stroke();
 
-    // Draw Highways
+    // Highways
     ctx.strokeStyle = 'rgba(245, 236, 210, 0.72)';
     ctx.lineWidth = Math.max(1.4, 2.0 * this.zoom);
     for (const loop of HIGHWAY_LOOPS) {
@@ -316,7 +315,7 @@ export class WorldOverview {
       ctx.stroke();
     }
 
-    // Draw Railway (dashed dark iron line)
+    // Railway
     ctx.save();
     ctx.strokeStyle = 'rgba(24, 30, 38, 0.9)';
     ctx.lineWidth = Math.max(1.5, 2.1 * this.zoom);
@@ -347,7 +346,7 @@ export class WorldOverview {
       ctx.fillText(reg.name.toUpperCase(), s.sx, s.sy);
     }
 
-    // Draw Advancing Safe Zone circle on 2D Overview
+    // Advancing Safe Zone circle
     if (this.radarSafeZone && this.radarSafeZone.active && this.radarSafeZone.radius > 0) {
       const zc = this.worldToScreen(this.radarSafeZone.centerX, this.radarSafeZone.centerZ);
       const zRadPx = (this.radarSafeZone.radius / WORLD_CONFIG.sizeMeters) * mapSize;
@@ -358,21 +357,57 @@ export class WorldOverview {
       ctx.stroke();
     }
 
-    // Draw tiny, uncongested red radar dots for all alive enemies
-    if (this.radarEnemies.length > 0) {
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.88)';
-      const dotR = Math.max(1.8, Math.min(2.8, 2.0 * Math.sqrt(this.zoom)));
-      for (let i = 0; i < this.radarEnemies.length; i++) {
-        const e = this.radarEnemies[i];
-        if (!e.alive) continue;
+    // Glowing Map Shops (gold squares)
+    if (this.radarShops.length > 0) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.2;
+      for (const s of this.radarShops) {
+        const pt = this.worldToScreen(s.x, s.z);
+        ctx.fillRect(pt.sx - 4, pt.sy - 4, 8, 8);
+        ctx.strokeRect(pt.sx - 4, pt.sy - 4, 8, 8);
+      }
+    }
+
+    // Glowing Launch Pads (cyan rings)
+    if (this.radarLaunchPads.length > 0) {
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 1.8;
+      for (const p of this.radarLaunchPads) {
+        const pt = this.worldToScreen(p.x, p.z);
+        ctx.beginPath();
+        ctx.arc(pt.sx, pt.sy, 4.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Enemy red dots + Squad Teammates cyan dots
+    if (this.radarCombatants.length > 0) {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
+      const dotR = Math.max(1.5, Math.min(2.4, 1.7 * Math.sqrt(this.zoom)));
+      for (let i = 0; i < this.radarCombatants.length; i++) {
+        const e = this.radarCombatants[i];
+        if (!e.alive || e.isTeammate) continue;
         const es = this.worldToScreen(e.x, e.z);
         ctx.beginPath();
         ctx.arc(es.sx, es.sy, dotR, 0, Math.PI * 2);
         ctx.fill();
       }
+      for (let i = 0; i < this.radarCombatants.length; i++) {
+        const t = this.radarCombatants[i];
+        if (!t.alive || !t.isTeammate) continue;
+        const ts = this.worldToScreen(t.x, t.z);
+        ctx.beginPath();
+        ctx.arc(ts.sx, ts.sy, 4.4, 0, Math.PI * 2);
+        ctx.fillStyle = t.state === 'knocked' ? '#f59e0b' : '#22d3ee';
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
     }
 
-    // Draw Player Position Marker
+    // Player Position Marker
     const pScr = this.worldToScreen(this.playerPos.x, this.playerPos.z);
     ctx.fillStyle = '#38bdf8';
     ctx.beginPath();
@@ -382,7 +417,7 @@ export class WorldOverview {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Draw all 20 POI markers
+    // All 20 POI markers
     for (const poi of POI_DATA) {
       const dimmed =
         this.activeRegionFilter !== 'all' && poi.region !== this.activeRegionFilter;
@@ -411,14 +446,12 @@ export class WorldOverview {
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // POI number inside pin
       ctx.fillStyle = '#09111a';
       ctx.font = '700 9px Inter, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(poi.number).padStart(2, '0'), s.sx, s.sy + 0.5);
 
-      // POI label pill
       const label = poi.name;
       ctx.font = `${isSelected ? '700' : '600'} 11px Inter, system-ui, sans-serif`;
       const tw = ctx.measureText(label).width;
@@ -435,7 +468,6 @@ export class WorldOverview {
 
     ctx.restore();
 
-    // Crisp outer border around island map frame
     ctx.strokeStyle = 'rgba(148, 189, 224, 0.28)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -529,7 +561,6 @@ export class WorldOverview {
         return;
       }
 
-      // Shift+Click anywhere on island drops straight into First-Person Exploration
       if (e.shiftKey) {
         const world = this.screenToWorld(sx, sy);
         if (

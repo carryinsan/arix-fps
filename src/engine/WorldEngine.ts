@@ -29,7 +29,12 @@ import { InventoryManager } from '../arsenal/inventory/inventorySystem';
 import { WorldLootManager, type WorldLootSpawn } from '../world/loot/LootSystem';
 import { BallisticPhysicsEngine, type ProjectileImpactEvent, type WeaponCombatTelemetry } from '../arsenal/weapons/BallisticPhysicsEngine';
 import { GlooWallSystem } from '../combat/GlooWallSystem';
-import { BattleRoyaleMatchSystem, type MatchHUDState, type PlayerEliminationSummary } from '../combat/BattleRoyaleMatchSystem';
+import {
+  BattleRoyaleMatchSystem,
+  type MatchHUDState,
+  type PlayerEliminationSummary,
+  type ShopItemId
+} from '../combat/BattleRoyaleMatchSystem';
 import { GameFeelAudio } from '../audio/GameFeelAudio';
 import { ArsenalSoundEngine } from '../arsenal/audio/soundEngine';
 import { PlayerAvatarSystem } from '../characters/PlayerAvatarSystem';
@@ -67,9 +72,9 @@ export interface EngineTelemetry {
 }
 
 /**
- * V3.9 Master WorldEngine coordinating Three.js rendering, AssetManager (GLB + 512px PBR PNGs),
- * ChunkStreamer (16x16 terrain), WorldContentStreamer (20 districts + LOD + safe disposal),
- * WeatherSystem, OrbitInspector (3D World Inspection), and Rapier 3D physics.
+ * VEYRA V9.0 Master WorldEngine coordinating 400-Player Squad Battle Royale (100 squads of 4),
+ * 3-Tier Distance LOD, 48-rig GPU pool, Map Shops, Launch Pads, 360° Drop Plane free-look,
+ * 1/2/3 instant weapon switching, and Rapier 3D physics.
  */
 export class WorldEngine {
   public readonly scene: THREE.Scene;
@@ -95,10 +100,14 @@ export class WorldEngine {
   public onMatchHUDUpdate?: (hud: MatchHUDState) => void;
   public onBotHitFeedback?: (impact: ProjectileImpactEvent) => void;
   public onQuickActionToast?: (msg: string) => void;
+  public onSquadAlert?: (msg: string, tone: 'info' | 'warn' | 'good') => void;
+  public onOpenShopRequest?: (shop: { id: string; name: string }) => void;
   public onPlayerHitJuice?: (ev: { relativeBearingDeg: number; isStorm: boolean; damage: number }) => void;
   public onPlayerFired?: (recoilStrength: number) => void;
   public onPlayerKillJuice?: (ev: { victimName: string; headshot: boolean; streak: number }) => void;
   public onMatchEndSequence?: (summary: PlayerEliminationSummary, isVictory: boolean, stage: 'start' | 'summary') => void;
+
+  private activeWeaponSlot: 'primary' | 'secondary' | 'sidearm' = 'primary';
   private deathSlowMoTimer = 0;
   private deathSequenceTriggered = false;
   private deathSummaryShown = false;
@@ -183,7 +192,6 @@ export class WorldEngine {
 
     this.infrastructure = new InfrastructureSystem(this.heightmap);
     this.scene.add(this.infrastructure.group);
-    // V5.0 Hard Solid Roads: register exact road/bridge deck sampler into PhysicsWorld
     this.physics.setRoadHeightSampler(this.infrastructure.sampleRoadSurfaceHeight);
 
     this.vegetation = new VegetationSystem(this.heightmap, this.quality);
@@ -208,6 +216,9 @@ export class WorldEngine {
 
     this.weaponAudio = new ArsenalSoundEngine();
     this.gameAudio = new GameFeelAudio();
+    this.match.onSquadAlert = (msg, tone) => {
+      this.onSquadAlert?.(msg, tone);
+    };
     this.match.onPlayerDamaged = (ev) => {
       if (!ev.isStorm) {
         this.gameAudio.playPlayerHitThud();
@@ -246,6 +257,14 @@ export class WorldEngine {
       const res = this.useSmartQuickHeal();
       this.onQuickActionToast?.(res.message);
     };
+    this.controller.onWeaponSlotSelect = (slot) => {
+      const wpnId = this.setActiveWeaponSlot(slot);
+      if (wpnId) {
+        const wpn = getWeaponById(wpnId);
+        const label = slot === 'primary' ? '1' : slot === 'secondary' ? '2' : '3';
+        this.onQuickActionToast?.(`[${label}] ${wpn?.name ?? wpnId}`);
+      }
+    };
 
     this.controller.onCameraModeChange = (m) => this.avatar.setCameraMode(m);
     this.controller.onReloadRequest = () => this.reloadEquippedWeapon();
@@ -259,7 +278,7 @@ export class WorldEngine {
   }
 
   public async init(onProgress?: (pct: number, label: string) => void): Promise<void> {
-    onProgress?.(20, 'Preloading bundled V3.9 GLB models & 2K/1K PBR textures...');
+    onProgress?.(20, 'Preloading bundled V9.0 GLB models & PBR textures...');
     await this.assets.preloadCoreAssets();
 
     onProgress?.(48, 'Initializing Rapier 3D WebAssembly physics...');
@@ -268,11 +287,11 @@ export class WorldEngine {
     onProgress?.(68, 'Registering bridge & infrastructure collision decks...');
     this.physics.addStaticBoxColliders(this.infrastructure.colliders);
 
-    onProgress?.(85, 'Streaming initial island terrain & Meridian Basin districts...');
+    onProgress?.(85, 'Streaming 5 km island terrain & 400-Player Squad arenas...');
     this.chunkStreamer.update(0, 0, true);
     this.contentStreamer.update(0, 0, 0.016, true);
 
-    onProgress?.(100, 'Veyra V3.9 World Quality Assurance Edition ready.');
+    onProgress?.(100, 'VEYRA V9.0 — 400-Player Squad Battle Royale ready.');
     this.lastTime = performance.now();
     this.loop(this.lastTime);
   }
@@ -296,6 +315,31 @@ export class WorldEngine {
 
   public getMode(): ExplorerMode {
     return this.mode;
+  }
+
+  public getActiveWeaponSlot(): 'primary' | 'secondary' | 'sidearm' {
+    return this.activeWeaponSlot;
+  }
+
+  public setActiveWeaponSlot(slot: 'primary' | 'secondary' | 'sidearm'): string | null {
+    const inv = this.inventory.getState();
+    const chosen = inv[slot]?.weaponId ?? null;
+    if (!chosen) return null;
+    this.activeWeaponSlot = slot;
+    this.ballistics.setActiveWeapon(chosen);
+    this.avatar.setEquippedWeapon(chosen);
+    return chosen;
+  }
+
+  private resolveActiveWeaponId(): string | null {
+    const inv = this.inventory.getState();
+    return (
+      inv[this.activeWeaponSlot]?.weaponId ??
+      inv.primary?.weaponId ??
+      inv.secondary?.weaponId ??
+      inv.sidearm?.weaponId ??
+      null
+    );
   }
 
   public setLayerVisible(layer: WorldLayerKey, visible: boolean): void {
@@ -375,7 +419,6 @@ export class WorldEngine {
     this.regionSystem.setAudioEnabled(enabled);
   }
 
-
   public getGpuRendererString(): string {
     try {
       const gl = this.veyraRenderer.renderer.getContext();
@@ -393,10 +436,6 @@ export class WorldEngine {
     return this.benchmarkRunner.isRunning();
   }
 
-  /**
-   * Runs the deterministic 5-region GPU benchmark in 3D Inspection mode and resolves
-   * with a structured BenchmarkReport containing real measured FPS, 1% lows, and draw calls.
-   */
   public runBenchmark(): Promise<BenchmarkReport> {
     return new Promise<BenchmarkReport>((resolve) => {
       this.benchmarkResolve = resolve;
@@ -469,6 +508,7 @@ export class WorldEngine {
 
     const isAerialPhase = this.match.getPhase() === 'plane_drop' || this.match.getPhase() === 'skydiving';
     this.controller.setAerialLocked(isAerialPhase);
+    this.controller.setKnockedMode(this.match.getPlayerState() === 'knocked');
     this.aerialStreamTimer += dt;
     if (!isAerialPhase || this.aerialStreamTimer >= 0.30) {
       this.aerialStreamTimer = 0;
@@ -509,16 +549,12 @@ export class WorldEngine {
       this.onNearbyLootChange?.(nearest);
     }
 
-    // Sync active weapon from inventory -> avatar & ballistics
-    const activeWpnId =
-      this.inventory.getState().primary?.weaponId ??
-      this.inventory.getState().secondary?.weaponId ??
-      this.inventory.getState().sidearm?.weaponId ??
-      null;
+    // Sync active weapon from active slot (1/2/3) -> avatar & ballistics
+    const activeWpnId = this.resolveActiveWeaponId();
     this.ballistics.setActiveWeapon(activeWpnId);
     this.avatar.setEquippedWeapon(activeWpnId);
 
-    // Stream solid opaque rock & tree trunk colliders around player (skip while aerial to prevent drop lag)
+    // Stream solid opaque rock & tree trunk colliders around player
     if (this.mode === 'first-person' && !isAerialPhase) {
       const pNow = this.physics.getPlayerPosition();
       if (Math.hypot(pNow.x - this.lastCoverStreamPos.x, pNow.z - this.lastCoverStreamPos.y) > 22) {
@@ -530,14 +566,15 @@ export class WorldEngine {
       }
     }
 
-    // Step 100-Player Offline Battle Royale Match (Drop Plane, Skydiving, 99 Bots)
+    // Step 400-Player Offline Squad Battle Royale Match (100 Squads, 3-Tier LOD, 48-Rig Pool)
     const matchPhase = this.match.getPhase();
     const matchStep = this.match.update(
       dt,
       playerPos,
       this.controller.getSteerInput(),
       this.physics,
-      this.glooWalls
+      this.glooWalls,
+      this.controller.isHoldingInteract()
     );
     if (matchStep.landedPos) {
       this.controller.teleport(matchStep.landedPos.x, matchStep.landedPos.y, matchStep.landedPos.z);
@@ -545,16 +582,29 @@ export class WorldEngine {
 
     const isAerial = matchPhase === 'plane_drop' || matchPhase === 'skydiving';
     if (this.mode === 'first-person' && isAerial) {
+      const orbit = this.controller.getPlaneOrbitAngles();
       if (matchPhase === 'plane_drop') {
         const planePos = this.match.getPlanePosition();
+        const radius = 50;
+        const cosP = Math.cos(orbit.pitch);
         this.controller.setAerialCamera(
-          new THREE.Vector3(planePos.x - 36, planePos.y + 16, planePos.z - 36),
+          new THREE.Vector3(
+            planePos.x + Math.sin(orbit.yaw) * cosP * radius,
+            planePos.y + Math.sin(orbit.pitch) * radius + 8,
+            planePos.z + Math.cos(orbit.yaw) * cosP * radius
+          ),
           planePos
         );
       } else {
         const divePos = this.match.getSkydivePosition();
+        const radius = 15.5;
+        const cosP = Math.cos(orbit.pitch);
         this.controller.setAerialCamera(
-          new THREE.Vector3(divePos.x, divePos.y + 10, divePos.z + 12),
+          new THREE.Vector3(
+            divePos.x + Math.sin(orbit.yaw) * cosP * radius,
+            divePos.y + Math.max(3, Math.sin(orbit.pitch) * radius + 6),
+            divePos.z + Math.cos(orbit.yaw) * cosP * radius
+          ),
           divePos
         );
       }
@@ -566,14 +616,15 @@ export class WorldEngine {
       this.avatar.group.visible = showAvatar;
     }
     if (showAvatar) {
-      const aiming = this.controller.isAiming();
-      const firing = this.controller.isFirePressed();
+      const playerAlive = this.match.getPlayerState() === 'alive';
+      const aiming = playerAlive && this.controller.isAiming();
+      const firing = playerAlive && this.controller.isFirePressed();
       this.avatar.setAiming(aiming || firing);
       this.controller.updateScopeZoom(dt, this.ballistics.getActiveScopeZoom());
 
       // Settings -> Auto-Lock (Enemy Body Only, never head!): locks smoothly whenever enabled & enemy is in sight cone
       this.currentAutoLockBodyPos = null;
-      if (this.controller.isAutoLockBodyEnabled()) {
+      if (playerAlive && this.controller.isAutoLockBodyEnabled()) {
         const lockTarget = this.match.findAutoLockBodyTarget(
           this.veyraCamera.camera.position,
           this.controller.getAimDirection(),
@@ -598,8 +649,7 @@ export class WorldEngine {
       this.avatar.fpViewmodel.visible = false;
     }
 
-    // Step real 3D ballistic projectiles: opaque walls/rocks/trees/Gloo Walls block with ZERO damage;
-    // ONLY bots receive real head/body damage!
+    // Step real 3D ballistic projectiles
     const impacts = this.ballistics.update(
       dt,
       this.physics,
@@ -656,7 +706,7 @@ export class WorldEngine {
       this.onMatchEndSequence?.(hudState.eliminationSummary, true, 'summary');
     }
 
-    // Update dynamic audio atmosphere (lobby music, plane roar, skydiving wind, final 10 tension, low-HP heartbeat)
+    // Update dynamic audio atmosphere
     const mood =
       this.mode === 'lobby'
         ? 'lobby'
@@ -666,7 +716,7 @@ export class WorldEngine {
         ? 'skydive'
         : hudState.phase === 'eliminated'
         ? 'dead'
-        : hudState.phase === 'active' && hudState.aliveCount <= 10
+        : hudState.phase === 'active' && hudState.aliveCount <= 16
         ? 'final10'
         : hudState.phase === 'active'
         ? 'combat'
@@ -750,6 +800,44 @@ export class WorldEngine {
     this.veyraRenderer.resize(w, h);
   };
 
+  /** Unified [E] interaction: Map Shop -> Launch Pad -> Death Crate / Token Stack -> Ground Loot. */
+  public interactContextAction(): { ok: boolean; openedShop?: boolean; message: string } | null {
+    if (this.match.getPlayerState() !== 'alive') return null;
+    const hud = this.match.getHUDState();
+
+    // 1. Open Glowing Map Shop
+    if (hud.nearbyShop) {
+      this.controller.exitPointerLock();
+      this.onOpenShopRequest?.(hud.nearbyShop);
+      return { ok: true, openedShop: true, message: `Opened ${hud.nearbyShop.name}` };
+    }
+
+    // 2. Launch from Glowing Launch Pad (fast rotation across 5 km map)
+    if (hud.nearbyLaunchPad) {
+      const ok = this.match.triggerLaunchPad(hud.nearbyLaunchPad.id, this.controller.getYawRad());
+      if (ok) {
+        return { ok: true, message: `Launched from ${hud.nearbyLaunchPad.name}!` };
+      }
+    }
+
+    // 3. Collect Ground Token Stack or Death Crate (+100 Tokens)
+    const p = this.physics.getPlayerPosition();
+    const crateOrTok = this.match.collectNearbyTokensOrCrate(p);
+    if (crateOrTok) {
+      this.onMatchHUDUpdate?.(this.match.getHUDState());
+      return crateOrTok;
+    }
+
+    // 4. Pick up regular ground loot
+    return this.pickupNearestLoot();
+  }
+
+  public buyShopItem(itemId: ShopItemId): { ok: boolean; message: string } {
+    const res = this.match.buyShopItem(itemId, this.physics);
+    this.onMatchHUDUpdate?.(this.match.getHUDState());
+    return res;
+  }
+
   public pickupNearestLoot(): { ok: boolean; message: string } | null {
     if (!this.currentNearestLoot) return null;
     const res = this.loot.pickupItem(this.currentNearestLoot, this.inventory);
@@ -765,13 +853,13 @@ export class WorldEngine {
   }
 
   public fireEquippedWeapon(): boolean {
+    if (this.match.getPlayerState() !== 'alive') return false;
     const muzzle = this.avatar.getMuzzleWorldPosition(
       this.veyraCamera.camera,
       this.veyraCamera.camera.position
     );
     const camPos = this.veyraCamera.camera.position;
     const camDir = this.controller.getAimDirection();
-    // Converge muzzle trajectory onto exact crosshair world point (or Auto-Lock body center) -> zero TPP parallax miss!
     const targetPoint = this.currentAutoLockBodyPos
       ? this.currentAutoLockBodyPos.clone()
       : camPos.clone().addScaledVector(camDir, 110);
@@ -793,6 +881,7 @@ export class WorldEngine {
   }
 
   public reloadEquippedWeapon(): boolean {
+    if (this.match.getPlayerState() !== 'alive') return false;
     const started = this.ballistics.startReload();
     if (started) {
       const tel = this.ballistics.getTelemetry();
@@ -804,7 +893,6 @@ export class WorldEngine {
     }
     return started;
   }
-
 
   public setAutoLockBody(enabled: boolean): void {
     this.controller.setAutoLockBody(enabled);
@@ -820,6 +908,7 @@ export class WorldEngine {
     this.avatar.group.rotation.z = 0;
     this.setMode('first-person');
     this.controller.setAerialLocked(true);
+    this.controller.setKnockedMode(false);
     this.match.startMatch(this.physics, this.glooWalls);
     this.onMatchHUDUpdate?.(this.match.getHUDState());
   }
@@ -830,8 +919,6 @@ export class WorldEngine {
       if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
-    }
-    if (jumped) {
       this.onMatchHUDUpdate?.(this.match.getHUDState());
     }
     return jumped;
@@ -847,6 +934,7 @@ export class WorldEngine {
 
   public deploySmartGlooWall(): boolean {
     if (this.mode !== 'first-person') return false;
+    if (this.match.getPlayerState() !== 'alive') return false;
     const phase = this.match.getPhase();
     if (phase === 'plane_drop' || phase === 'skydiving') return false;
     if (!this.match.consumePlayerGlooWall()) return false;

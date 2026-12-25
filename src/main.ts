@@ -39,7 +39,7 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = label;
   };
 
-  setProgress(10, 'Preparing golden-hour VEYRA V8.0 3D Lobby & 200P Battle Royale...');
+  setProgress(10, 'Preparing VEYRA V9.0 — 400-Player Squad Battle Royale...');
 
   let hud: ExplorerHUD | null = null;
 
@@ -54,7 +54,7 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('pointerdown', unlockAudioOnce, { once: true });
   window.addEventListener('keydown', unlockAudioOnce, { once: true });
 
-  setProgress(18, 'Baking topographic elevation contours & tactical radar...');
+  setProgress(18, 'Baking topographic elevation contours & squad radar...');
   const arsenalOverlay = new ArsenalOverlay(engine);
   const gameFeel = new GameFeelOverlay();
 
@@ -70,6 +70,19 @@ async function bootstrap(): Promise<void> {
     lastHudTickMs = nowMs;
     overlayElapsed += dt;
     gameFeel.update(dt, overlayElapsed, hudState);
+  };
+  engine.onSquadAlert = (msg, tone) => {
+    gameFeel.triggerSquadAlert(msg, tone);
+  };
+  engine.onOpenShopRequest = (shop) => {
+    gameFeel.openShopModal(shop.name, engine.match.getHUDState());
+  };
+  gameFeel.onBuyShopItem = (itemId) => {
+    const res = engine.buyShopItem(itemId);
+    if (res.ok) {
+      gameFeel.triggerSquadAlert(res.message, 'good');
+    }
+    return res;
   };
   engine.onBotHitFeedback = (impact) => {
     arsenalOverlay.showBotHitPopup(impact);
@@ -100,7 +113,7 @@ async function bootstrap(): Promise<void> {
   engine.onQuickActionToast = (msg) => arsenalOverlay.showToast(msg);
 
   const baseMapCanvas = renderTopographicBaseCanvas(engine.heightmap, 640);
-  let selectedPoi: POIDefinition = POI_DATA[8]; // Meridian City showcase default
+  let selectedPoi: POIDefinition = POI_DATA[8];
 
   const switchToMode = (mode: ExplorerMode) => {
     engine.setMode(mode);
@@ -127,9 +140,10 @@ async function bootstrap(): Promise<void> {
   const launchBattleRoyale = () => {
     engine.gameAudio.unlock();
     gameFeel.hideMatchSummary();
+    gameFeel.closeShopModal();
     switchToMode('first-person');
     engine.startBattleRoyaleMatch();
-    arsenalOverlay.showToast('200P Battle Royale Launched! Press ANY KEY to jump from the plane!');
+    arsenalOverlay.showToast('400-Player Squad BR Launched! Drag/Look 360° in plane · Press ANY KEY to drop!');
   };
 
   gameFeel.onPlayAgain = launchBattleRoyale;
@@ -275,7 +289,7 @@ async function bootstrap(): Promise<void> {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'veyra-v8.0-gpu-report.json';
+      a.download = 'veyra-v9.0-gpu-report.json';
       a.click();
       URL.revokeObjectURL(url);
     } catch {
@@ -338,6 +352,10 @@ async function bootstrap(): Promise<void> {
 
   window.addEventListener('keydown', (e) => {
     if (document.activeElement instanceof HTMLInputElement) return;
+    if (e.code === 'Escape' && gameFeel.isShopOpen()) {
+      gameFeel.closeShopModal();
+      return;
+    }
     if (e.code === 'KeyM') {
       if (engine.getMode() === 'first-person') {
         switchToMode('overview');
@@ -360,18 +378,19 @@ async function bootstrap(): Promise<void> {
       active: mh.phase === 'active' || mh.phase === 'skydiving' || mh.phase === 'plane_drop'
     };
     const bots = engine.match.getBots();
-    overview.setMatchRadar(bots, safeZone);
+    const shops = engine.match.getShops();
+    const pads = engine.match.getLaunchPads();
+    overview.setMatchRadar(bots, safeZone, shops, pads);
     overview.setPlayerPosition(t.position.x, t.position.z);
     if (engine.getMode() === 'first-person') {
       hud?.update(t, selectedPoi);
-      miniMap.update(t.position.x, t.position.z, t.headingDeg, selectedPoi, safeZone, bots);
+      miniMap.update(t.position.x, t.position.z, t.headingDeg, selectedPoi, safeZone, bots, shops, pads);
     } else if (engine.getMode() === 'inspect-3d') {
       inspectCoordsEl.textContent = `X ${Math.round(t.position.x)}m • Y ${Math.round(t.position.y)}m • Z ${Math.round(t.position.z)}m  •  ${t.context.region.name} (${t.context.nearestPOI.name})`;
     }
   });
 
   await engine.init(setProgress);
-  // Launch directly into the Real 3D Golden-Hour Lobby Screen!
   switchToMode('lobby');
 
   loadingOverlay.classList.add('fade-out');
@@ -393,7 +412,7 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((err) => {
-  console.error('VEYRA V8.0 initialization failed:', err);
+  console.error('VEYRA V9.0 initialization failed:', err);
   const status = document.getElementById('loading-status');
   if (status) {
     status.textContent = `Initialization error: ${err instanceof Error ? err.message : String(err)}`;

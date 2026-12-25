@@ -169,7 +169,7 @@ export class ArsenalOverlay {
   }
 
   public tryPickup(): void {
-    const res = this.engine.pickupNearestLoot();
+    const res = this.engine.interactContextAction();
     if (res) {
       this.showToast(res.message);
       this.renderCombatBar();
@@ -231,7 +231,7 @@ export class ArsenalOverlay {
   public updateMatchHUD(hud: MatchHUDState): void {
     this.lastMatch = hud;
 
-    const topHash = `${hud.phase}|${hud.aliveCount}/${hud.totalPlayers}|${hud.playerKills}|${hud.safeZonePhase}|${Math.round(hud.safeZoneRadius)}|${hud.killFeed[0]?.text ?? ''}`;
+    const topHash = `${hud.phase}|${hud.aliveCount}/${hud.totalPlayers}|${hud.aliveSquadsCount}|${hud.playerKills}|${hud.safeZonePhase}|${Math.round(hud.safeZoneRadius)}|${hud.killFeed[0]?.text ?? ''}`;
     if (topHash !== this.lastTopRightHash) {
       this.lastTopRightHash = topHash;
       this.renderTopRight();
@@ -249,8 +249,8 @@ export class ArsenalOverlay {
     if (hud.phase === 'plane_drop') {
       this.planeBannerEl.style.display = 'block';
       this.planeBannerEl.innerHTML = `
-        <div>✈ TRANSPORT PLANE — ${hud.aliveCount}/${hud.totalPlayers} READY</div>
-        <div style="font-size:11.5px;color:#cbd5e1;margin:4px 0 8px;">Press <strong>ANY KEY</strong> or click below to jump immediately!</div>
+        <div>✈ TRANSPORT PLANE — ${hud.aliveCount}/${hud.totalPlayers} (${hud.aliveSquadsCount} SQUADS)</div>
+        <div style="font-size:11.5px;color:#cbd5e1;margin:4px 0 8px;">Move/drag mouse for <strong>360° Free-Look</strong> · Press <strong>ANY KEY</strong> to drop with your squad!</div>
         <button id="veyra-plane-jump-btn" style="background:#f59e0b;color:#0f172a;border:none;border-radius:6px;padding:6px 14px;font-weight:800;cursor:pointer;">JUMP NOW [ANY KEY]</button>
       `;
       this.planeBannerEl.querySelector('#veyra-plane-jump-btn')?.addEventListener('click', () => {
@@ -266,7 +266,28 @@ export class ArsenalOverlay {
       this.planeBannerEl.style.display = 'none';
     }
 
-    // Match end now triggers the dramatic V8.0.0 slow-mo & Match Summary card (GameFeelOverlay); [Tab] remains available
+    // Context-aware [E] prompt priority: Revive Teammate > Glowing Map Shop > Launch Pad > Death Crate
+    if (hud.phase === 'active' && hud.playerState === 'alive') {
+      if (hud.nearbyRevivableName) {
+        this.promptEl.style.borderColor = '#22d3ee';
+        this.promptEl.innerHTML = `<span style="color:#22d3ee;font-weight:900;">[HOLD E · 5s]</span> Revive <strong>${hud.nearbyRevivableName}</strong>`;
+        this.promptEl.style.display = 'block';
+      } else if (hud.nearbyShop) {
+        this.promptEl.style.borderColor = '#fbbf24';
+        this.promptEl.innerHTML = `<span style="color:#fbbf24;font-weight:900;">[E]</span> Open <strong>${hud.nearbyShop.name}</strong> <span style="color:#fde047;">(🪙 ${hud.playerTokens} Tokens)</span>`;
+        this.promptEl.style.display = 'block';
+      } else if (hud.nearbyLaunchPad) {
+        this.promptEl.style.borderColor = '#38bdf8';
+        this.promptEl.innerHTML = `<span style="color:#38bdf8;font-weight:900;">[E]</span> Launch from <strong>${hud.nearbyLaunchPad.name}</strong> <span style="color:#bae6fd;">(Fast 5 km Glide)</span>`;
+        this.promptEl.style.display = 'block';
+      } else if (hud.nearbyCrateCount > 0) {
+        this.promptEl.style.borderColor = '#fbbf24';
+        this.promptEl.innerHTML = `<span style="color:#fbbf24;font-weight:900;">[E]</span> Open Glowing Death Crate <span style="color:#fde047;">(+100 Tokens)</span>`;
+        this.promptEl.style.display = 'block';
+      }
+    }
+
+    // Match end triggers V9.0.0 slow-mo & Squad Match Summary card (GameFeelOverlay); [Tab] remains available
   }
 
   public updateCombatTelemetry(tel: WeaponCombatTelemetry): void {
@@ -324,7 +345,7 @@ export class ArsenalOverlay {
     this.topRightEl.innerHTML = `
       <div style="display:flex;gap:6px;align-items:center;background:rgba(10,15,24,0.88);border:1px solid rgba(148,163,184,0.32);border-radius:8px;padding:5px 10px;font:700 11.5px system-ui,sans-serif;color:#f8fafc;">
         <span style="color:#94a3b8;">ALIVE</span>
-        <span style="color:#38bdf8;font-size:13px;">${m.aliveCount}/${m.totalPlayers}</span>
+        <span style="color:#38bdf8;font-size:13px;">${m.aliveCount}/${m.totalPlayers}</span><span style="color:#94a3b8;font-size:10.5px;">(${m.aliveSquadsCount} SQ)</span>
         <span style="color:rgba(148,163,184,0.35);">|</span>
         <span style="color:#94a3b8;">KILLS</span>
         <span style="color:#f59e0b;font-size:13px;">${m.playerKills}</span>
@@ -360,7 +381,7 @@ export class ArsenalOverlay {
           <div style="height:6px;background:rgba(148,163,184,0.2);border-radius:4px;overflow:hidden;margin-top:2px;"><div class="${hpPulseClass}" style="width:${hpPct}%;height:100%;background:${hpColor};box-shadow:${hpGlow};transition:width 0.14s ease-out;"></div></div>
         </div>
         <div style="width:1px;height:22px;background:rgba(148,163,184,0.25)"></div>
-        <div><span style="color:#94a3b8;font-size:10px;">${t.category ?? 'NONE'} &bull; ${t.scopeZoom}x</span><div>${ammoText}</div></div>
+        <div><span style="color:#94a3b8;font-size:10px;">[${this.engine.getActiveWeaponSlot() === 'primary' ? '1' : this.engine.getActiveWeaponSlot() === 'secondary' ? '2' : '3'}] ${t.category ?? 'NONE'} &bull; ${t.scopeZoom}x</span><div>${ammoText}</div></div>
         <div style="width:1px;height:22px;background:rgba(148,163,184,0.25)"></div>
         <button id="veyra-gloo-btn" style="background:rgba(2,132,199,0.28);border:1px solid #38bdf8;color:#f8fafc;border-radius:7px;padding:5px 10px;font-weight:800;cursor:pointer;" title="Smart Gloo Wall (Tap F) — Regens 1/min">${m.playerGlooWalls}/${m.playerGlooMax} <span style="color:#38bdf8;">G</span>${regenSub}</button>
         <button id="veyra-heal-btn" style="background:rgba(22,163,74,0.26);border:1px solid #22c55e;color:#f8fafc;border-radius:7px;padding:5px 9px;font-weight:800;cursor:pointer;" title="Tap Q: Inhaler (+35 HP) while moving, Medkit (+90 HP) when stopped">[Q] ${m.inhalersLeft}i/${m.medkitsLeft}m</button>
@@ -387,19 +408,19 @@ export class ArsenalOverlay {
     const rows = this.engine.match.getLeaderboard(25);
     const title =
       m.phase === 'victory'
-        ? '🏆 BOOYAH! 200-PLAYER VICTORY — LEADERBOARD'
+        ? '🏆 BOOYAH! 400-PLAYER SQUAD VICTORY — LEADERBOARD'
         : m.phase === 'eliminated'
-        ? '☠ ELIMINATED — 200P MATCH LEADERBOARD'
-        : '📊 LIVE 200-PLAYER MATCH LEADERBOARD';
+        ? '☠ SQUAD ELIMINATED — 400P LEADERBOARD'
+        : '📊 LIVE 400-PLAYER SQUAD LEADERBOARD';
 
     this.leaderboardEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <div>
           <h2 style="margin:0;font-size:18px;color:#fbbf24;">${title}</h2>
-          <div style="font-size:12px;color:#94a3b8;">Alive: <strong>${m.aliveCount}/${m.totalPlayers}</strong> &bull; Your Kills: <strong>${m.playerKills}</strong> &bull; Headshots: <strong>${m.playerHeadshots}</strong> &bull; Damage: <strong>${m.playerDamage}</strong> &bull; Bots: 60 Advanced / 129 Normal-Adv / 10 Noob</div>
+          <div style="font-size:12px;color:#94a3b8;">Alive: <strong>${m.aliveCount}/${m.totalPlayers}</strong> &bull; Your Kills: <strong>${m.playerKills}</strong> &bull; Headshots: <strong>${m.playerHeadshots}</strong> &bull; Damage: <strong>${m.playerDamage}</strong> &bull; 100 Squads (400P) · 120 Advanced / 259 Normal-Adv / 20 Noob</div>
         </div>
         <div style="display:flex;gap:8px;">
-          <button id="veyra-new-match-btn" style="background:#dc2626;color:#fff;border:none;border-radius:6px;padding:7px 12px;cursor:pointer;font-weight:800;">✈ Start New 200P Match</button>
+          <button id="veyra-new-match-btn" style="background:#dc2626;color:#fff;border:none;border-radius:6px;padding:7px 12px;cursor:pointer;font-weight:800;">✈ Start New 400P Squad Match</button>
           <button id="veyra-close-lb" style="background:#334155;color:#fff;border:none;border-radius:6px;padding:7px 12px;cursor:pointer;font-weight:700;">Close [Tab]</button>
         </div>
       </div>
@@ -439,7 +460,7 @@ export class ArsenalOverlay {
     this.leaderboardEl.querySelector('#veyra-new-match-btn')?.addEventListener('click', () => {
       this.setLeaderboardOpen(false);
       this.engine.startBattleRoyaleMatch();
-      this.showToast('200-Player Offline Match Started! Press ANY KEY to jump from the plane!');
+      this.showToast('400-Player Squad Match Started! Press ANY KEY to jump from the plane!');
     });
   }
 
@@ -474,7 +495,7 @@ export class ArsenalOverlay {
     this.modalEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
         <div>
-          <h2 style="margin:0;font-size:18px;">VEYRA V8.0 — 200P Battle Royale Roster, Arsenal &amp; Ground Loot</h2>
+          <h2 style="margin:0;font-size:18px;">VEYRA V9.0 — 400P Squad Roster, Arsenal &amp; Ground Loot</h2>
           <div style="font-size:12px;color:#94a3b8;">HP ${m.playerHp}/200 &bull; Gloo: ${m.playerGlooWalls}/${m.playerGlooMax} &bull; [Q] Inhalers: ${m.inhalersLeft} / Medkits: ${m.medkitsLeft} &bull; Pack ${cap.usedUnits}/${cap.maxUnits} &bull; Pickups ${collectedCount}/${summary.totalSpawns}</div>
         </div>
         <div style="display:flex;gap:8px;">

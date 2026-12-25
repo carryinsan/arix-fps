@@ -61,7 +61,7 @@ export interface WorldConfig {
 
 export const WORLD_CONFIG: WorldConfig = {
   name: 'VEYRA',
-  version: 'v8.0.0 — Complete Unified Trilogy (Island + Arsenal + Characters)',
+  version: 'v9.0.0 — 400-Player Squad Battle Royale Edition (100 Squads + 3-Tier LOD)',
   sizeMeters: 5000,
   halfSizeMeters: 2500,
   chunksPerAxis: 16,

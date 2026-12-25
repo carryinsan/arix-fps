@@ -1,0 +1,181 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BOT_MESH_POOL_SIZE,
+  BattleRoyaleMatchSystem,
+  KNOCKED_BLEEDOUT_SEC,
+  REVIVE_DURATION_SEC,
+  SHOP_PRICES,
+  SQUAD_SIZE,
+  TOTAL_PLAYERS,
+  TOTAL_SQUADS
+} from '../combat/BattleRoyaleMatchSystem';
+import { GlooWallSystem } from '../combat/GlooWallSystem';
+import { VeyraHeightmap } from '../world/terrain/Heightmap';
+import { PhysicsWorld } from '../physics/PhysicsWorld';
+
+describe('VEYRA V9.0 — 400-Player Squad Battle Royale, 3-Tier LOD, 48-Rig Pool, Revive, Tokens, Shops & Launch Pads', () => {
+  it('enforces strictly 400 players (100 squads of 4) with a 48-rig GPU pool and realistic Far-LOD pacing', async () => {
+    const heightmap = new VeyraHeightmap();
+    const physics = new PhysicsWorld(heightmap);
+    await physics.init();
+    const glooWalls = new GlooWallSystem();
+    const match = new BattleRoyaleMatchSystem();
+
+    match.startMatch(physics, glooWalls, 9001);
+    const bots = match.getBots();
+    expect(TOTAL_SQUADS).toBe(100);
+    expect(SQUAD_SIZE).toBe(4);
+    expect(TOTAL_PLAYERS).toBe(400);
+    expect(bots.length).toBe(399);
+    expect(bots.filter((b) => b.isTeammate).length).toBe(3);
+    expect(bots.filter((b) => !b.isTeammate).length).toBe(396);
+    expect(match.getRigPoolSize()).toBe(BOT_MESH_POOL_SIZE);
+    expect(match.getShops().length).toBe(12);
+    expect(match.getLaunchPads().length).toBe(16);
+
+    // Drop & land
+    match.jumpFromPlane();
+    for (let i = 0; i < 400; i++) {
+      const step = match.update(0.08, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+      if (step.landedPos) break;
+    }
+
+    // Run 15 seconds of live 400P simulation -> verify GPU pool never exceeds 48 and pacing is realistic (not wiping squads every 10s!)
+    for (let i = 0; i < 15; i++) {
+      match.update(1.0, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+    }
+    const hud = match.getHUDState();
+    expect(hud.pooledRigsActive).toBeLessThanOrEqual(48);
+    expect(hud.aliveSquadsCount).toBeGreaterThan(80); // Realistic gradual pacing, NOT instant squad wipes
+
+    match.dispose();
+    glooWalls.dispose();
+    physics.dispose();
+  });
+
+  it('implements Knockdown (60s bleed-out), Squad Wipe, and Hold-[E] 5.0s Teammate Revive', async () => {
+    const heightmap = new VeyraHeightmap();
+    const physics = new PhysicsWorld(heightmap);
+    await physics.init();
+    const glooWalls = new GlooWallSystem();
+    const match = new BattleRoyaleMatchSystem();
+
+    match.startMatch(physics, glooWalls, 9002);
+    match.jumpFromPlane();
+    for (let i = 0; i < 400; i++) {
+      const step = match.update(0.08, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+      if (step.landedPos) break;
+    }
+
+    // 1. Knocking an enemy with living squadmates puts them into 'knocked' state with 60s bleed-out
+    const sq1 = match.getBots().filter((b) => b.squadId === 1);
+    expect(sq1.length).toBe(4);
+    sq1[0].hp = 10;
+    const hit = match.applyPlayerDamageToBot(sq1[0].id, 'ar_viper', 'body', 20, physics, glooWalls);
+    expect(hit.applied).toBe(true);
+    expect(hit.killed).toBe(false);
+    expect(sq1[0].state).toBe('knocked');
+    expect(sq1[0].bleedoutSec).toBe(KNOCKED_BLEEDOUT_SEC);
+
+    // 2. Knocking the last standing member of Squad 1 triggers an instant Squad Wipe (all 4 dead!)
+    sq1[1].state = 'knocked';
+    sq1[2].state = 'knocked';
+    sq1[3].hp = 10;
+    const wipeHit = match.applyPlayerDamageToBot(sq1[3].id, 'ar_viper', 'head', 20, physics, glooWalls);
+    expect(wipeHit.killed).toBe(true);
+    expect(sq1.every((m) => m.state === 'dead' && !m.alive)).toBe(true);
+    // Headshot kill awards +150 Tokens!
+    expect(match.getPlayerTokens()).toBeGreaterThanOrEqual(150);
+
+    // 3. Player holds [E] for 5.0s near a knocked teammate -> revives them to standing 'alive' state!
+    const mate = match.getBots().find((b) => b.isTeammate)!;
+    mate.state = 'knocked';
+    mate.alive = true;
+    mate.hp = 60;
+    mate.bleedoutSec = 55;
+    mate.x = 2;
+    mate.z = 2;
+
+    const steps = Math.ceil((REVIVE_DURATION_SEC + 0.4) / 0.25);
+    for (let i = 0; i < steps; i++) {
+      match.update(0.25, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls, true);
+    }
+    expect(mate.state).toBe('alive');
+    expect(mate.hp).toBeGreaterThanOrEqual(50);
+
+    match.dispose();
+    glooWalls.dispose();
+    physics.dispose();
+  });
+
+  it('supports Glowing Map Shop purchases (Revival Card 500 spawns dead teammates at living squadmates position) and Launch Pad fast rotation', async () => {
+    const heightmap = new VeyraHeightmap();
+    const physics = new PhysicsWorld(heightmap);
+    await physics.init();
+    const glooWalls = new GlooWallSystem();
+    const match = new BattleRoyaleMatchSystem();
+
+    match.startMatch(physics, glooWalls, 9003);
+    match.jumpFromPlane();
+    for (let i = 0; i < 400; i++) {
+      const step = match.update(0.08, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+      if (step.landedPos) break;
+    }
+
+    // Move player to (220, -140) and mark 1 teammate dead
+    match.update(0.05, { x: 220, y: 100, z: -140 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+    const deadMate = match.getBots().find((b) => b.isTeammate)!;
+    deadMate.state = 'dead';
+    deadMate.alive = false;
+    deadMate.hp = 0;
+    deadMate.x = -1800;
+    deadMate.z = 1800;
+
+    // Award 1250 tokens -> test Revival Card (500), Lv3 Vest (400), Gloo Pack (200), Medkit (150)
+    const startTokens = match.getPlayerTokens();
+    match.addPlayerTokens(1250);
+    const revRes = match.buyShopItem('revival_card', physics);
+    expect(revRes.ok).toBe(true);
+    expect(deadMate.state).toBe('alive');
+    expect(deadMate.alive).toBe(true);
+    // Respawned right next to the living player/squadmates at (220, -140)!
+    expect(Math.hypot(deadMate.x - 220, deadMate.z - -140)).toBeLessThan(15);
+    expect(match.getPlayerTokens()).toBe(startTokens + 1250 - SHOP_PRICES.revival_card);
+
+    const vestRes = match.buyShopItem('lv3_vest', physics);
+    expect(vestRes.ok).toBe(true);
+    expect(match.getHUDState().playerArmor).toBe(100);
+
+    const glooRes = match.buyShopItem('gloo_pack', physics);
+    expect(glooRes.ok).toBe(true);
+
+    const medRes = match.buyShopItem('medkit', physics);
+    expect(medRes.ok).toBe(true);
+    expect(match.getPlayerTokens()).toBe(startTokens);
+
+    // Test Launch Pad fast rotation across the 5 km map
+    const pad = match.getLaunchPads()[0];
+    const launched = match.triggerLaunchPad(pad.id, 0);
+    expect(launched).toBe(true);
+    expect(match.getPhase()).toBe('skydiving');
+
+    let landedFromPad = false;
+    let landingX = pad.x;
+    let landingZ = pad.z;
+    for (let i = 0; i < 400; i++) {
+      const step = match.update(0.08, { x: pad.x, y: pad.y, z: pad.z }, { forward: 1, right: 0, yaw: 0 }, physics, glooWalls);
+      if (step.landedPos) {
+        landedFromPad = true;
+        landingX = step.landedPos.x;
+        landingZ = step.landedPos.z;
+        break;
+      }
+    }
+    expect(landedFromPad).toBe(true);
+    expect(Math.hypot(landingX - pad.x, landingZ - pad.z)).toBeGreaterThan(180);
+
+    match.dispose();
+    glooWalls.dispose();
+    physics.dispose();
+  });
+});

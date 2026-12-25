@@ -23,17 +23,32 @@ describe('VEYRA V8.0 — Game Feel & Vibe Edition Verification', () => {
       if (step.landedPos) break;
     }
 
-    const bot0 = match.getBots()[0];
-    const bot1 = match.getBots()[1];
+    // Pick two enemy bots from Squad 1 and make them the last standing or knock->eliminate
+    const enemies = match.getBots().filter((b) => !b.isTeammate);
+    const bot0 = enemies.find((b) => b.squadId === 1)!;
+    const bot1 = enemies.find((b) => b.squadId === 2)!;
+    // Mark bot0's other squadmates dead so bot0 eliminates immediately on lethal hit
+    for (const mate of match.getBots()) {
+      if (mate.squadId === bot0.squadId && mate.id !== bot0.id && mate.id !== bot1.id) {
+        mate.state = 'dead';
+        mate.alive = false;
+        mate.hp = 0;
+      }
+    }
     bot0.x = 0;
     bot0.z = -15;
-    bot0.mesh.visible = true;
     bot0.hp = 10;
+    bot0.state = 'knocked'; // Finishing a knocked bot eliminates immediately
 
     bot1.x = 4;
     bot1.z = -15;
-    bot1.mesh.visible = true;
     bot1.hp = 10;
+    bot1.state = 'knocked';
+
+    // Run 1 frame so the 48-rig pool binds visible 3D rigs to these close bots
+    match.update(0.3, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
+    expect(bot0.mesh).not.toBeNull();
+    expect(bot1.mesh).not.toBeNull();
 
     // Eliminate bot0 -> physical tip-over starts (dyingTimer = 1.5, still visible!)
     const kill1 = match.applyPlayerDamageToBot(bot0.id, 'ar_viper', 'head', 15, physics, glooWalls);
@@ -41,7 +56,7 @@ describe('VEYRA V8.0 — Game Feel & Vibe Edition Verification', () => {
     expect(kill1.streak).toBe(1);
     expect(bot0.alive).toBe(false);
     expect(bot0.dyingTimer).toBeCloseTo(1.5, 2);
-    expect(bot0.mesh.visible).toBe(true);
+    expect(bot0.mesh!.visible).toBe(true);
 
     // Eliminate bot1 quickly -> DOUBLE KILL streak (2)
     const kill2 = match.applyPlayerDamageToBot(bot1.id, 'ar_viper', 'body', 15, physics, glooWalls);
@@ -50,19 +65,21 @@ describe('VEYRA V8.0 — Game Feel & Vibe Edition Verification', () => {
 
     // Step 0.5s -> bot0 tipped over smoothly, still visible
     match.update(0.5, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
-    expect(Math.abs(bot0.mesh.rotation.z)).toBeGreaterThan(0.5);
-    expect(bot0.mesh.visible).toBe(true);
+    expect(bot0.mesh).not.toBeNull();
+    expect(Math.abs(bot0.mesh!.rotation.z)).toBeGreaterThan(0.5);
+    expect(bot0.mesh!.visible).toBe(true);
 
-    // Step another 1.2s (> 1.5s total) -> fallen bot hides while loot crate remains
+    // Step another 1.2s (> 1.5s total) -> fallen bot releases pooled rig while loot crate remains
     match.update(1.2, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
-    expect(bot0.mesh.visible).toBe(false);
+    expect(bot0.dyingTimer).toBe(0);
+    expect(bot0.mesh === null || bot0.mesh.visible === false).toBe(true);
 
     match.dispose();
     glooWalls.dispose();
     physics.dispose();
   });
 
-  it('emits directional damage events and builds a complete Match Summary on player elimination', async () => {
+  it('emits directional damage events and builds a complete Match Summary on squad elimination', async () => {
     const heightmap = new VeyraHeightmap();
     const physics = new PhysicsWorld(heightmap);
     await physics.init();
@@ -79,6 +96,15 @@ describe('VEYRA V8.0 — Game Feel & Vibe Edition Verification', () => {
       if (step.landedPos) break;
     }
 
+    // Mark player's 3 AI teammates dead so storm wipe eliminates player immediately
+    for (const mate of match.getBots()) {
+      if (mate.isTeammate) {
+        mate.state = 'dead';
+        mate.alive = false;
+        mate.hp = 0;
+      }
+    }
+
     // Stand deep in Safe Zone storm until eliminated -> verifies storm damage events + eliminationSummary
     for (let i = 0; i < 200; i++) {
       match.update(1.0, { x: 2450, y: 100, z: 2450 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
@@ -91,7 +117,7 @@ describe('VEYRA V8.0 — Game Feel & Vibe Edition Verification', () => {
 
     const hud = match.getHUDState();
     expect(hud.eliminationSummary).not.toBeNull();
-    expect(hud.eliminationSummary!.totalPlayers).toBe(200);
+    expect(hud.eliminationSummary!.totalPlayers).toBe(400);
     expect(hud.eliminationSummary!.rank).toBeGreaterThanOrEqual(1);
     expect(hud.eliminationSummary!.isStorm).toBe(true);
 

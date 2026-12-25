@@ -7,16 +7,25 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { GlooWallSystem } from './GlooWallSystem';
 
 export type BotSkillTier = 'advanced' | 'normal_advanced' | 'noob';
-
+export type CombatantState = 'alive' | 'knocked' | 'dead';
 export type MatchPhase = 'free_roam' | 'plane_drop' | 'skydiving' | 'active' | 'victory' | 'eliminated';
+export type ShopItemId = 'revival_card' | 'gloo_pack' | 'medkit' | 'lv3_vest';
 
 export interface BotCombatant {
   id: string;
   name: string;
+  squadId: number;
+  isTeammate: boolean;
+  role: 'leader' | 'member';
   tier: BotSkillTier;
+  state: CombatantState;
+  /** True while standing or knocked (used for hitbox/radar checks). */
   alive: boolean;
   hp: number;
   maxHp: number;
+  bleedoutSec: number;
+  reviveProgressSec: number;
+  revivingTargetId: string | null;
   kills: number;
   headshots: number;
   damageDealt: number;
@@ -29,14 +38,66 @@ export interface BotCombatant {
   glooWallsLeft: number;
   glooCooldownSec: number;
   fireCooldownSec: number;
+  reactionTimerSec: number;
+  burstShotsLeft: number;
   targetPos: { x: number; z: number };
   strafeDir: number;
   strafeTimer: number;
   dyingTimer: number;
   deathDir: number;
+  /** Dynamically bound from the 48-rig GPU pool when within 180m (null when far). */
+  mesh: THREE.Group | null;
+}
+
+export interface SquadRecord {
+  squadId: number;
+  tokens: number;
+  eliminated: boolean;
+  memberIds: string[];
+  /** Shared squad waypoint (used for Far-LOD & coordinated rotation). */
+  anchorX: number;
+  anchorZ: number;
+  shopTargetId: string | null;
+  nextFarSkirmishSec: number;
+}
+
+export interface MapShop {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
   mesh: THREE.Group;
-  bodyMesh: THREE.Mesh;
-  headMesh: THREE.Mesh;
+}
+
+export interface LaunchPad {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  cooldownSec: number;
+  mesh: THREE.Group;
+}
+
+export interface TokenStack {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  amount: number;
+  collected: boolean;
+  mesh: THREE.Mesh;
+}
+
+export interface TeammateHUDInfo {
+  id: string;
+  name: string;
+  state: CombatantState;
+  hp: number;
+  maxHp: number;
+  bleedoutSec: number;
+  distanceMeters: number;
 }
 
 export interface LeaderboardEntry {
@@ -84,12 +145,18 @@ export interface PlayerEliminationSummary {
 export interface MatchHUDState {
   phase: MatchPhase;
   aliveCount: number;
+  aliveSquadsCount: number;
   totalPlayers: number;
   playerKills: number;
   playerHeadshots: number;
   playerDamage: number;
   playerHp: number;
   playerMaxHp: number;
+  playerArmor: number;
+  playerMaxArmor: number;
+  playerState: CombatantState;
+  playerBleedoutSec: number;
+  playerTokens: number;
   playerGlooWalls: number;
   playerGlooMax: number;
   glooRegenRemainingSec: number;
@@ -105,6 +172,14 @@ export interface MatchHUDState {
   inhalersLeft: number;
   medkitsLeft: number;
   playerKillStreak: number;
+  teammates: TeammateHUDInfo[];
+  revivingTeammateName: string | null;
+  reviveProgress01: number;
+  nearbyShop: { id: string; name: string } | null;
+  nearbyLaunchPad: { id: string; name: string } | null;
+  nearbyRevivableName: string | null;
+  nearbyCrateCount: number;
+  pooledRigsActive: number;
   eliminationSummary: PlayerEliminationSummary | null;
   killFeed: KillFeedEvent[];
 }
@@ -112,11 +187,25 @@ export interface MatchHUDState {
 export const MATCH_MAX_HP = 200;
 export const MAX_GLOO_WALLS = 5;
 export const GLOO_REGEN_INTERVAL_SEC = 60;
+export const TOTAL_SQUADS = 100;
+export const SQUAD_SIZE = 4;
+export const TOTAL_PLAYERS = TOTAL_SQUADS * SQUAD_SIZE; // Strictly 400 players!
+export const BOT_MESH_POOL_SIZE = 48; // Reusable pool of 48 3D rigs!
+export const KNOCKED_BLEEDOUT_SEC = 60;
+export const REVIVE_DURATION_SEC = 5.0;
+
 export const BOT_TIER_COUNTS = {
-  advanced: 60,
-  normal_advanced: 129,
-  noob: 10
-} as const;
+  advanced: 120,
+  normal_advanced: 259,
+  noob: 20
+} as const; // 399 bots + 1 player = 400 total!
+
+export const SHOP_PRICES: Record<ShopItemId, number> = {
+  revival_card: 500,
+  gloo_pack: 200,
+  medkit: 150,
+  lv3_vest: 400
+};
 
 const BOT_CALLSIGNS = [
   'Valkyrie', 'Kestrel', 'Ronin', 'Specter', 'Cinder', 'Apex', 'Falcon', 'Nova', 'Wraith', 'Striker',
@@ -136,75 +225,112 @@ function makeSeededRng(seed: number): () => number {
   };
 }
 
+interface PooledBotRig {
+  group: THREE.Group;
+  bodyMesh: THREE.Mesh;
+  legsMesh: THREE.Mesh;
+  assignedBotId: string | null;
+}
+
 /**
- * VEYRA V6.0.0 — 100-Player Offline Battle Royale Match & AI System:
- * - Exact 99 offline bots (30 Advanced, 65 Normal-to-Advanced, 5 Noob) + 1 Player = 100 combatants.
- * - Max HP = 200 for player and all bots.
- * - Real 3D Transport Drop Plane flying across the island; jump anywhere, skydive, auto-parachute.
- * - Bots fight EACH OTHER and fight the PLAYER using real weapon damage (strict Head > Body),
- *   respecting opaque walls/rocks/trees/Gloo Walls, and deploy Smart Gloo Walls tactically!
- * - Lightweight pooled visuals & spatial AI budgeting so 99 bots run smoothly even on weak phones.
+ * VEYRA V9.0.0 — 400-Player Squad Battle Royale Engine (100 Squads of 4):
+ * - Strictly 400 players (You + 3 AI Teammates + 99 Enemy Squads = 399 bots + 1 player).
+ * - 3-Tier AI Brain ("Distance LOD"): Close (0–180m full 3D), Medium (180–400m 5–10 Hz), Far (400m+ zero meshes, realistic paced squad math).
+ * - Reusable GPU Pool of 48 3D Bot Rigs attached dynamically to the nearest bots within 180m.
+ * - Full Knockdown (60s bleed-out, slow crawl), 5s Revive (AI throws Gloo Wall & revives you/allies), Squad Wipes.
+ * - Token Economy (+100 Kill, +150 Headshot Kill, +100 Ground Stacks, +100 Death Crate, +100 Safe Zone Phase).
+ * - Glowing Map Shops (Revival Card 500, Gloo Pack 200, Medkit 150, Lv3 Vest 400) & Launch Pads at major POIs!
  */
 export class BattleRoyaleMatchSystem {
   public readonly group = new THREE.Group();
   public readonly planeGroup = new THREE.Group();
   public onPlayerDamaged?: (ev: PlayerDamagedEvent) => void;
-  private playerKillStreak = 0;
-  private lastPlayerKillSec = -99;
-  private eliminationSummary: PlayerEliminationSummary | null = null;
-  private readonly deathCrates: Array<{ mesh: THREE.Mesh; x: number; y: number; z: number; age: number }> = [];
-  private readonly deathPuffs: Array<{ mesh: THREE.Mesh; age: number; maxAge: number }> = [];
-  private readonly crateGeo = new THREE.BoxGeometry(0.72, 0.46, 0.56);
-  private readonly crateMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.55, roughness: 0.35, metalness: 0.45 });
-  private readonly deathPuffGeo = new THREE.SphereGeometry(0.45, 7, 7);
-  private readonly deathPuffMat = new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.85 });
+  public onSquadAlert?: (msg: string, tone: 'info' | 'warn' | 'good') => void;
 
   private readonly bots: BotCombatant[] = [];
+  private readonly squads: SquadRecord[] = [];
+  private readonly shops: MapShop[] = [];
+  private readonly launchPads: LaunchPad[] = [];
+  private readonly tokenStacks: TokenStack[] = [];
+  private readonly rigPool: PooledBotRig[] = [];
+
   private phase: MatchPhase = 'free_roam';
+  private playerState: CombatantState = 'alive';
   private playerHp = MATCH_MAX_HP;
+  private playerArmor = 0;
+  private playerBleedoutSec = KNOCKED_BLEEDOUT_SEC;
+  private playerTokens = 0;
   private playerKills = 0;
   private playerHeadshots = 0;
   private playerDamage = 0;
   private playerGlooWalls = MAX_GLOO_WALLS;
   private glooRegenTimerSec = 0;
   private elapsedMatchSec = 0;
+  private playerKillStreak = 0;
+  private lastPlayerKillSec = -99;
+  private eliminationSummary: PlayerEliminationSummary | null = null;
+  private lastKillerInfo = { name: 'Enemy', weapon: 'Rifle', dist: 25, isStorm: false };
 
-  // Drop Plane & Skydiving state
+  // Player revive-hold state
+  private revivingTeammateId: string | null = null;
+  private playerReviveProgressSec = 0;
+
+  // Drop Plane, Skydiving & Launch Pad gliding state
   private planeStart = new THREE.Vector3(-2100, 255, -1800);
   private planeEnd = new THREE.Vector3(2100, 255, 1800);
   private planeProgress = 0;
   private skydivePos = new THREE.Vector3(0, 255, 0);
-  private skydiveVelY = -28;
+  private skydiveVel = new THREE.Vector3(0, -28, 0);
   private parachuteOpen = false;
+  private isLaunchPadGlide = false;
+
+  // Advancing 5-Phase Safe Zone
   private safeZoneCenter = new THREE.Vector2(0, 0);
   private safeZoneRadius = 2250;
   private safeZonePhase = 1;
+  private prevSafeZonePhase = 1;
   private playerZoneDmgAcc = 0;
   private inhalersLeft = 5;
   private medkitsLeft = 3;
   private readonly safeZoneWallMesh: THREE.Mesh;
 
+  // Death crates & puffs
+  private readonly deathCrates: Array<{ id: string; mesh: THREE.Mesh; x: number; y: number; z: number; age: number; looted: boolean }> = [];
+  private readonly deathPuffs: Array<{ mesh: THREE.Mesh; age: number; maxAge: number }> = [];
   private readonly killFeed: KillFeedEvent[] = [];
-  private botTickCursor = 0;
+
+  // LOD timers
+  private mediumLodAcc = 0;
+  private farLodAcc = 0;
+  private rigPoolAcc = 0;
+  private pooledRigsActive = 0;
   private lastPlayerX = 0;
   private lastPlayerZ = 0;
 
-  // Shared geometries & opaque materials for ultra-low draw calls on weak phones
+  // Shared geometries & materials
   private readonly headGeo = new THREE.SphereGeometry(0.28, 10, 10);
   private readonly torsoGeo = new THREE.BoxGeometry(0.74, 1.12, 0.44);
   private readonly legsGeo = new THREE.BoxGeometry(0.58, 0.88, 0.36);
   private readonly gunGeo = new THREE.BoxGeometry(0.10, 0.12, 0.68);
-  private readonly headMat = new THREE.MeshStandardMaterial({ color: 0xe0b494, roughness: 0.65, transparent: false, opacity: 1.0 });
-  private readonly advMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.55, transparent: false, opacity: 1.0 });
-  private readonly normMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.6, transparent: false, opacity: 1.0 });
-  private readonly noobMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.7, transparent: false, opacity: 1.0 });
-  private readonly gunMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.7, transparent: false, opacity: 1.0 });
+  private readonly headMat = new THREE.MeshStandardMaterial({ color: 0xe0b494, roughness: 0.65 });
+  private readonly allyMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.25, roughness: 0.45 });
+  private readonly advMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.55 });
+  private readonly normMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.6 });
+  private readonly noobMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.7 });
+  private readonly gunMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.7 });
+  private readonly crateGeo = new THREE.BoxGeometry(0.72, 0.46, 0.56);
+  private readonly crateMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.55, roughness: 0.35, metalness: 0.45 });
+  private readonly deathPuffGeo = new THREE.SphereGeometry(0.45, 7, 7);
+  private readonly deathPuffMat = new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.85 });
+  private readonly tokenGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.14, 12);
+  private readonly tokenMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.7, metalness: 0.7, roughness: 0.25 });
 
   constructor() {
     this.group.name = 'veyra_br_match_group';
     this.buildDropPlane();
     this.planeGroup.visible = false;
     this.group.add(this.planeGroup);
+
     const zoneGeo = new THREE.CylinderGeometry(1, 1, 460, 56, 1, true);
     const zoneMat = new THREE.MeshBasicMaterial({
       color: 0x0ea5e9,
@@ -216,12 +342,40 @@ export class BattleRoyaleMatchSystem {
     this.safeZoneWallMesh = new THREE.Mesh(zoneGeo, zoneMat);
     this.safeZoneWallMesh.visible = false;
     this.group.add(this.safeZoneWallMesh);
+
+    // Pre-allocate reusable pool of 48 3D Bot Rigs (Trick #2)
+    this.initBotRigPool();
+  }
+
+  private initBotRigPool(): void {
+    for (let i = 0; i < BOT_MESH_POOL_SIZE; i++) {
+      const grp = new THREE.Group();
+      const legsMesh = new THREE.Mesh(this.legsGeo, this.normMat);
+      legsMesh.position.set(0, 0.44, 0);
+      grp.add(legsMesh);
+
+      const bodyMesh = new THREE.Mesh(this.torsoGeo, this.normMat);
+      bodyMesh.position.set(0, 1.32, 0);
+      grp.add(bodyMesh);
+
+      const headMesh = new THREE.Mesh(this.headGeo, this.headMat);
+      headMesh.position.set(0, 2.08, 0);
+      grp.add(headMesh);
+
+      const gun = new THREE.Mesh(this.gunGeo, this.gunMat);
+      gun.position.set(0.32, 1.30, 0.40);
+      grp.add(gun);
+
+      grp.visible = false;
+      this.group.add(grp);
+      this.rigPool.push({ group: grp, bodyMesh, legsMesh, assignedBotId: null });
+    }
   }
 
   private buildDropPlane(): void {
-    const hullMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.6, transparent: false, opacity: 1.0 });
-    const accentMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.4, transparent: false, opacity: 1.0 });
-    const wingMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.55, transparent: false, opacity: 1.0 });
+    const hullMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.6 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.4 });
+    const wingMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.55 });
 
     const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 2.4, 28, 10), hullMat);
     fuselage.rotation.x = Math.PI * 0.5;
@@ -257,19 +411,41 @@ export class BattleRoyaleMatchSystem {
     return this.bots.filter((b) => b.alive);
   }
 
+  public getShops(): readonly MapShop[] {
+    return this.shops;
+  }
+
+  public getLaunchPads(): readonly LaunchPad[] {
+    return this.launchPads;
+  }
+
+  public getRigPoolSize(): number {
+    return this.rigPool.length;
+  }
+
   public getPlayerHp(): number {
     return this.playerHp;
   }
 
+  public getPlayerState(): CombatantState {
+    return this.playerState;
+  }
+
+  public getPlayerTokens(): number {
+    return this.playerTokens;
+  }
+
   public healPlayer(amount: number): void {
-    if (this.phase === 'eliminated') return;
+    if (this.phase === 'eliminated' || this.playerState !== 'alive') return;
     this.playerHp = Math.min(MATCH_MAX_HP, this.playerHp + Math.max(0, amount));
   }
 
-  /** Smart [Q] Heal: uses Inhaler (+35 HP) while running/walking, or Medkit (+90 HP) when stopped! */
   public useSmartHeal(isMoving: boolean): { ok: boolean; item: 'inhaler' | 'medkit'; healed: number; message: string } {
     if (this.phase === 'eliminated') {
       return { ok: false, item: isMoving ? 'inhaler' : 'medkit', healed: 0, message: 'Eliminated.' };
+    }
+    if (this.playerState === 'knocked') {
+      return { ok: false, item: isMoving ? 'inhaler' : 'medkit', healed: 0, message: 'Knocked down! Crawl to cover for teammate revive.' };
     }
     if (this.playerHp >= MATCH_MAX_HP) {
       return { ok: false, item: isMoving ? 'inhaler' : 'medkit', healed: 0, message: 'HP is already full (200/200).' };
@@ -307,47 +483,61 @@ export class BattleRoyaleMatchSystem {
   }
 
   public consumePlayerGlooWall(): boolean {
-    if (this.playerGlooWalls <= 0) return false;
+    if (this.playerState === 'knocked' || this.playerGlooWalls <= 0) return false;
     this.playerGlooWalls--;
     return true;
   }
 
+  public addPlayerTokens(amount: number, reason?: string): void {
+    if (amount <= 0) return;
+    this.playerTokens += amount;
+    if (this.squads[0]) this.squads[0].tokens = this.playerTokens;
+    if (reason) this.onSquadAlert?.(`${reason} (+${amount} Tokens)`, 'good');
+  }
+
   /**
-   * Starts a brand new 100-player offline Battle Royale match:
-   * - Spawns 99 bots (30 Advanced, 65 Normal-to-Advanced, 5 Noob) across the 20 POIs & open grounds
-   * - Launches the 3D Drop Plane across the island for the player to jump anywhere
+   * Starts a brand new 400-Player (100 Squads of 4) Battle Royale Match!
+   * - Squad 0 = You + 3 smart AI Teammates
+   * - Squads 1..99 = 99 Enemy Squads spread smartly (~70 at 20 POIs, ~30 across outer roads/houses)
+   * - Spawns 12 Glowing Map Shops, 16 Launch Pads at major POIs, and 60 Ground Token Stacks (+100 each)
    */
   public startMatch(physics: PhysicsWorld, glooWalls: GlooWallSystem, seed = Date.now()): void {
-    this.clearBots();
-    this.clearDeathFX();
+    this.clearMatchEntities();
     glooWalls.clearAll(physics);
 
     this.phase = 'plane_drop';
+    this.playerState = 'alive';
     this.playerHp = MATCH_MAX_HP;
+    this.playerArmor = 0;
+    this.playerBleedoutSec = KNOCKED_BLEEDOUT_SEC;
+    this.playerTokens = 100; // Starting pocket tokens
     this.playerKills = 0;
     this.playerHeadshots = 0;
     this.playerDamage = 0;
     this.playerGlooWalls = MAX_GLOO_WALLS;
     this.glooRegenTimerSec = 0;
     this.elapsedMatchSec = 0;
-    this.killFeed.length = 0;
-    this.parachuteOpen = false;
-    this.safeZoneCenter.set((Math.random() - 0.5) * 900, (Math.random() - 0.5) * 900);
-    this.safeZoneRadius = 2250;
-    this.safeZonePhase = 1;
-    this.playerZoneDmgAcc = 0;
-    this.inhalersLeft = 5;
-    this.medkitsLeft = 3;
     this.playerKillStreak = 0;
     this.lastPlayerKillSec = -99;
     this.eliminationSummary = null;
-    this.clearDeathFX();
+    this.revivingTeammateId = null;
+    this.playerReviveProgressSec = 0;
+    this.killFeed.length = 0;
+    this.parachuteOpen = false;
+    this.isLaunchPadGlide = false;
+
+    const rng = makeSeededRng(seed);
+    this.safeZoneCenter.set((rng() - 0.5) * 900, (rng() - 0.5) * 900);
+    this.safeZoneRadius = 2250;
+    this.safeZonePhase = 1;
+    this.prevSafeZonePhase = 1;
+    this.playerZoneDmgAcc = 0;
+    this.inhalersLeft = 5;
+    this.medkitsLeft = 3;
     this.safeZoneWallMesh.visible = true;
     this.safeZoneWallMesh.position.set(this.safeZoneCenter.x, 180, this.safeZoneCenter.y);
     this.safeZoneWallMesh.scale.set(this.safeZoneRadius, 1, this.safeZoneRadius);
 
-    const rng = makeSeededRng(seed);
-    // Randomized flight path across the 5x5 km island
     const angle = rng() * Math.PI * 2;
     const dist = 2150;
     this.planeStart.set(Math.cos(angle) * dist, 255, Math.sin(angle) * dist);
@@ -356,92 +546,176 @@ export class BattleRoyaleMatchSystem {
     this.planeGroup.visible = true;
     this.syncPlaneTransform();
 
-    // Build exact 99-bot roster: 30 Advanced, 65 Normal-to-Advanced, 5 Noob
-    const tiers: BotSkillTier[] = [
+    // 1. Spawn 12 Glowing Map Shops & 16 Launch Pads at major POIs
+    this.spawnShopsAndLaunchPads(physics);
+    this.spawnGroundTokenStacks(physics, rng);
+
+    // 2. Build 100 Squads (Squad 0 = Player + 3 AI Teammates; Squads 1..99 = 396 Enemy Bots)
+    const combatWeapons = WEAPON_CATALOG.filter((w) => w.category !== 'Special');
+    let botCounter = 0;
+
+    // Tier pool for the 399 bots: 120 Advanced, 259 Normal-Adv, 20 Noob
+    const tierPool: BotSkillTier[] = [
       ...Array<BotSkillTier>(BOT_TIER_COUNTS.advanced).fill('advanced'),
       ...Array<BotSkillTier>(BOT_TIER_COUNTS.normal_advanced).fill('normal_advanced'),
       ...Array<BotSkillTier>(BOT_TIER_COUNTS.noob).fill('noob')
     ];
 
-    const combatWeapons = WEAPON_CATALOG.filter((w) => w.category !== 'Special');
-
-    for (let i = 0; i < tiers.length; i++) {
-      const tier = tiers[i];
-      // Most of the 100 players (80/99 bots) drop directly around the 22 main areas!
+    for (let s = 0; s < TOTAL_SQUADS; s++) {
       let anchorX: number;
       let anchorZ: number;
-      let spreadR: number;
-      if (i < 160 && ENTERABLE_BUILDINGS.length > 0) {
-        const bld = ENTERABLE_BUILDINGS[i % ENTERABLE_BUILDINGS.length];
-        const poi = POI_DATA.find((p) => p.id === bld.poiId) ?? POI_DATA[i % POI_DATA.length];
-        anchorX = poi.x + bld.localX;
-        anchorZ = poi.z + bld.localZ;
-        spreadR = 16 + rng() * 68;
+      if (s === 0) {
+        // Player's squad lands near Meridian City initially (repositions on player landing!)
+        anchorX = 0;
+        anchorZ = 0;
+      } else if (s <= 70) {
+        // Trick #3: ~70 squads spread 3-4 per POI across the 20 POIs
+        const poi = POI_DATA[(s - 1) % POI_DATA.length];
+        const a = rng() * Math.PI * 2;
+        const r = 28 + rng() * 95;
+        anchorX = poi.x + Math.cos(a) * r;
+        anchorZ = poi.z + Math.sin(a) * r;
       } else {
-        const poi = POI_DATA[i % POI_DATA.length];
-        anchorX = poi.x;
-        anchorZ = poi.z;
-        spreadR = 90 + rng() * 260;
+        // ~30 squads spread across outer roads/houses across the 5x5 km map
+        const bld = ENTERABLE_BUILDINGS[(s - 71) % ENTERABLE_BUILDINGS.length];
+        const poi = POI_DATA.find((p) => p.id === bld?.poiId) ?? POI_DATA[s % POI_DATA.length];
+        const a = rng() * Math.PI * 2;
+        const r = 160 + rng() * 480;
+        anchorX = poi.x + Math.cos(a) * r;
+        anchorZ = poi.z + Math.sin(a) * r;
       }
-      const spreadA = rng() * Math.PI * 2;
-      const bx = Math.max(-2200, Math.min(2200, anchorX + Math.cos(spreadA) * spreadR));
-      const bz = Math.max(-2200, Math.min(2200, anchorZ + Math.sin(spreadA) * spreadR));
-      const by = physics.sampleHardFloor(bx, bz);
+      anchorX = Math.max(-2200, Math.min(2200, anchorX));
+      anchorZ = Math.max(-2200, Math.min(2200, anchorZ));
 
-      const weapon = combatWeapons[Math.floor(rng() * combatWeapons.length)] ?? combatWeapons[0];
-      const baseName = BOT_CALLSIGNS[i % BOT_CALLSIGNS.length];
-      const name = `${baseName}-${String(i + 1).padStart(2, '0')}`;
+      const memberIds: string[] = s === 0 ? ['player'] : [];
+      const botsInSquad = s === 0 ? SQUAD_SIZE - 1 : SQUAD_SIZE;
 
-      const mesh = new THREE.Group();
-      const bodyMat = tier === 'advanced' ? this.advMat : tier === 'normal_advanced' ? this.normMat : this.noobMat;
-      const legs = new THREE.Mesh(this.legsGeo, bodyMat);
-      legs.position.set(0, 0.44, 0);
-      mesh.add(legs);
+      for (let m = 0; m < botsInSquad; m++) {
+        const tier: BotSkillTier = s === 0 ? 'advanced' : (tierPool[botCounter] ?? 'normal_advanced');
+        botCounter++;
+        const offsetA = (m / 4) * Math.PI * 2 + rng() * 0.4;
+        const offsetR = 4 + rng() * 12;
+        const bx = Math.max(-2250, Math.min(2250, anchorX + Math.cos(offsetA) * offsetR));
+        const bz = Math.max(-2250, Math.min(2250, anchorZ + Math.sin(offsetA) * offsetR));
+        const by = physics.sampleHardFloor(bx, bz);
+        const wpn = combatWeapons[Math.floor(rng() * combatWeapons.length)] ?? combatWeapons[0];
+        const baseName = BOT_CALLSIGNS[(botCounter - 1) % BOT_CALLSIGNS.length];
+        const id = `bot_${botCounter}`;
+        const name = s === 0 ? `ALLY-${baseName}` : `${baseName}-${String(botCounter).padStart(3, '0')}`;
+        memberIds.push(id);
 
-      const bodyMesh = new THREE.Mesh(this.torsoGeo, bodyMat);
-      bodyMesh.position.set(0, 1.32, 0);
-      mesh.add(bodyMesh);
+        this.bots.push({
+          id,
+          name,
+          squadId: s,
+          isTeammate: s === 0,
+          role: m === 0 && s !== 0 ? 'leader' : 'member',
+          tier,
+          state: 'alive',
+          alive: true,
+          hp: MATCH_MAX_HP,
+          maxHp: MATCH_MAX_HP,
+          bleedoutSec: KNOCKED_BLEEDOUT_SEC,
+          reviveProgressSec: 0,
+          revivingTargetId: null,
+          kills: 0,
+          headshots: 0,
+          damageDealt: 0,
+          x: bx,
+          y: by,
+          z: bz,
+          yaw: rng() * Math.PI * 2,
+          speed: tier === 'advanced' ? 6.0 : tier === 'normal_advanced' ? 5.1 : 4.0,
+          weaponId: wpn.id,
+          glooWallsLeft: tier === 'advanced' ? 4 : tier === 'normal_advanced' ? 2 : 1,
+          glooCooldownSec: 0,
+          fireCooldownSec: 0.45 + rng() * 0.8,
+          reactionTimerSec: 0.35, // Human-like 0.35s reaction delay
+          burstShotsLeft: 3,
+          targetPos: { x: anchorX, z: anchorZ },
+          strafeDir: rng() > 0.5 ? 1 : -1,
+          strafeTimer: 1.5 + rng() * 2.5,
+          dyingTimer: 0,
+          deathDir: rng() > 0.5 ? 1 : -1,
+          mesh: null
+        });
+      }
 
-      const headMesh = new THREE.Mesh(this.headGeo, this.headMat);
-      headMesh.position.set(0, 2.08, 0);
-      mesh.add(headMesh);
-
-      const gun = new THREE.Mesh(this.gunGeo, this.gunMat);
-      gun.position.set(0.32, 1.30, 0.40);
-      mesh.add(gun);
-
-      mesh.position.set(bx, by, bz);
-      this.group.add(mesh);
-
-      const nextPoi = POI_DATA[Math.floor(rng() * POI_DATA.length)];
-      this.bots.push({
-        id: `bot_${i + 1}`,
-        name,
-        tier,
-        alive: true,
-        hp: MATCH_MAX_HP,
-        maxHp: MATCH_MAX_HP,
-        kills: 0,
-        headshots: 0,
-        damageDealt: 0,
-        x: bx,
-        y: by,
-        z: bz,
-        yaw: rng() * Math.PI * 2,
-        speed: tier === 'advanced' ? 6.2 : tier === 'normal_advanced' ? 5.2 : 3.9,
-        weaponId: weapon.id,
-        glooWallsLeft: tier === 'advanced' ? 4 : tier === 'normal_advanced' ? 2 : 0,
-        glooCooldownSec: 0,
-        fireCooldownSec: 0.4 + rng() * 1.2,
-        targetPos: { x: nextPoi.x + (rng() - 0.5) * 120, z: nextPoi.z + (rng() - 0.5) * 120 },
-        strafeDir: rng() > 0.5 ? 1 : -1,
-        strafeTimer: 1.5 + rng() * 2.5,
-        dyingTimer: 0,
-        deathDir: rng() > 0.5 ? 1 : -1,
-        mesh,
-        bodyMesh,
-        headMesh
+      this.squads.push({
+        squadId: s,
+        tokens: s === 0 ? this.playerTokens : Math.floor(rng() * 350),
+        eliminated: false,
+        memberIds,
+        anchorX,
+        anchorZ,
+        shopTargetId: null,
+        nextFarSkirmishSec: 18 + rng() * 32 // Realistic staggered squad pacing!
       });
+    }
+
+    this.syncRigPool({ x: 0, y: 0, z: 0 });
+  }
+
+  private spawnShopsAndLaunchPads(physics: PhysicsWorld): void {
+    const shopBodyGeo = new THREE.BoxGeometry(2.2, 2.8, 1.4);
+    const shopBodyMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.5 });
+    const shopGlowGeo = new THREE.BoxGeometry(2.4, 0.55, 1.55);
+    const shopGlowMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.9 });
+
+    const padBaseGeo = new THREE.CylinderGeometry(2.4, 2.8, 0.35, 16);
+    const padBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.6 });
+    const padRingGeo = new THREE.TorusGeometry(2.05, 0.14, 8, 20);
+    const padRingMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 1.1 });
+
+    // Place 12 Glowing Shops & 16 Launch Pads across the 20 POIs
+    for (let i = 0; i < POI_DATA.length; i++) {
+      const poi = POI_DATA[i];
+      if (i < 12) {
+        const sx = poi.x + 18;
+        const sz = poi.z + 14;
+        const sy = physics.sampleHardFloor(sx, sz);
+        const grp = new THREE.Group();
+        const body = new THREE.Mesh(shopBodyGeo, shopBodyMat);
+        body.position.y = 1.4;
+        grp.add(body);
+        const sign = new THREE.Mesh(shopGlowGeo, shopGlowMat);
+        sign.position.y = 2.65;
+        grp.add(sign);
+        grp.position.set(sx, sy, sz);
+        this.group.add(grp);
+        this.shops.push({ id: `shop_${i + 1}`, name: `${poi.name} Shop`, x: sx, y: sy, z: sz, mesh: grp });
+      }
+      if (i < 16) {
+        const lx = poi.x - 22;
+        const lz = poi.z - 16;
+        const ly = physics.sampleHardFloor(lx, lz);
+        const grp = new THREE.Group();
+        const base = new THREE.Mesh(padBaseGeo, padBaseMat);
+        base.position.y = 0.18;
+        grp.add(base);
+        const ring = new THREE.Mesh(padRingGeo, padRingMat);
+        ring.rotation.x = Math.PI * 0.5;
+        ring.position.y = 0.42;
+        grp.add(ring);
+        grp.position.set(lx, ly, lz);
+        this.group.add(grp);
+        this.launchPads.push({ id: `pad_${i + 1}`, name: `${poi.name} Launch Pad`, x: lx, y: ly, z: lz, cooldownSec: 0, mesh: grp });
+      }
+    }
+  }
+
+  private spawnGroundTokenStacks(physics: PhysicsWorld, rng: () => number): void {
+    for (let i = 0; i < 60; i++) {
+      const poi = POI_DATA[i % POI_DATA.length];
+      const a = rng() * Math.PI * 2;
+      const r = 12 + rng() * 140;
+      const tx = Math.max(-2200, Math.min(2200, poi.x + Math.cos(a) * r));
+      const tz = Math.max(-2200, Math.min(2200, poi.z + Math.sin(a) * r));
+      const ty = physics.sampleHardFloor(tx, tz);
+      const mesh = new THREE.Mesh(this.tokenGeo, this.tokenMat);
+      mesh.position.set(tx, ty + 0.25, tz);
+      this.group.add(mesh);
+      this.tokenStacks.push({ id: `tok_${i + 1}`, x: tx, y: ty, z: tz, amount: 100, collected: false, mesh });
     }
   }
 
@@ -457,10 +731,28 @@ export class BattleRoyaleMatchSystem {
   public jumpFromPlane(): boolean {
     if (this.phase !== 'plane_drop') return false;
     this.phase = 'skydiving';
+    this.isLaunchPadGlide = false;
     this.skydivePos.copy(this.planeGroup.position);
     this.skydivePos.y -= 5;
-    this.skydiveVelY = -30;
+    this.skydiveVel.set(0, -30, 0);
     this.parachuteOpen = false;
+    return true;
+  }
+
+  /** Launches player into a fast parabolic rotation glide (~380m) from a glowing Launch Pad! */
+  public triggerLaunchPad(padId: string, yawRad: number): boolean {
+    if (this.phase !== 'active' || this.playerState !== 'alive') return false;
+    const pad = this.launchPads.find((p) => p.id === padId);
+    if (!pad || pad.cooldownSec > 0) return false;
+    pad.cooldownSec = 8.0;
+    this.phase = 'skydiving';
+    this.isLaunchPadGlide = true;
+    this.parachuteOpen = false;
+    this.skydivePos.set(pad.x, pad.y + 3.0, pad.z);
+    const fwdX = -Math.sin(yawRad);
+    const fwdZ = -Math.cos(yawRad);
+    this.skydiveVel.set(fwdX * 52, 46, fwdZ * 52);
+    this.onSquadAlert?.(`🚀 Launch Pad Boost! Gliding across the island!`, 'good');
     return true;
   }
 
@@ -468,9 +760,94 @@ export class BattleRoyaleMatchSystem {
     return this.skydivePos.clone();
   }
 
+  /** Buy an item at a glowing Map Shop using Tokens! */
+  public buyShopItem(itemId: ShopItemId, physics: PhysicsWorld): { ok: boolean; message: string } {
+    if (this.playerState !== 'alive') {
+      return { ok: false, message: 'Cannot use Shop while knocked down.' };
+    }
+    const price = SHOP_PRICES[itemId];
+    if (this.playerTokens < price) {
+      return { ok: false, message: `Need ${price} Tokens (you have ${this.playerTokens}).` };
+    }
+
+    if (itemId === 'revival_card') {
+      const deadAllies = this.bots.filter((b) => b.isTeammate && b.state === 'dead');
+      if (deadAllies.length === 0) {
+        return { ok: false, message: 'No dead teammates to revive right now!' };
+      }
+      this.playerTokens -= price;
+      if (this.squads[0]) this.squads[0].tokens = this.playerTokens;
+      // Bring dead teammates back AT THE EXACT POSITION where living teammates (player) are!
+      const spawnAnchor = this.getLivingSquadAnchor(0, { x: this.lastPlayerX, z: this.lastPlayerZ });
+      deadAllies.forEach((ally, idx) => {
+        const ang = (idx / Math.max(1, deadAllies.length)) * Math.PI * 2;
+        ally.x = spawnAnchor.x + Math.cos(ang) * 4.5;
+        ally.z = spawnAnchor.z + Math.sin(ang) * 4.5;
+        ally.y = physics.sampleHardFloor(ally.x, ally.z);
+        ally.state = 'alive';
+        ally.alive = true;
+        ally.hp = MATCH_MAX_HP;
+        ally.bleedoutSec = KNOCKED_BLEEDOUT_SEC;
+        ally.dyingTimer = 0;
+        ally.glooWallsLeft = 3;
+      });
+      this.onSquadAlert?.(`🪂 Teammate Redeployed at Squad Position! (${deadAllies.length} back)`, 'good');
+      return { ok: true, message: `Revival Card used! ${deadAllies.length} teammate(s) dropped at your squad's position!` };
+    }
+
+    this.playerTokens -= price;
+    if (this.squads[0]) this.squads[0].tokens = this.playerTokens;
+
+    if (itemId === 'gloo_pack') {
+      this.addPlayerGlooWalls(3);
+      return { ok: true, message: 'Bought Gloo Wall Pack (+3 Gloo Walls)!' };
+    }
+    if (itemId === 'medkit') {
+      this.medkitsLeft += 2;
+      this.inhalersLeft += 2;
+      return { ok: true, message: 'Bought Medkit Bundle (+2 Medkits, +2 Inhalers)!' };
+    }
+    if (itemId === 'lv3_vest') {
+      this.playerArmor = 100;
+      return { ok: true, message: 'Equipped Lv3 Vest (+100 Armor, 40% bullet damage reduction)!' };
+    }
+    return { ok: false, message: 'Unknown shop item.' };
+  }
+
+  /** Try opening nearby glowing death crate (+100 tokens) or picking up ground token stack (+100). */
+  public collectNearbyTokensOrCrate(playerPos: { x: number; z: number }): { ok: boolean; message: string } | null {
+    for (const c of this.deathCrates) {
+      if (!c.looted && Math.hypot(c.x - playerPos.x, c.z - playerPos.z) < 4.0) {
+        c.looted = true;
+        this.group.remove(c.mesh);
+        this.addPlayerTokens(100, 'Opened Death Crate');
+        this.inhalersLeft = Math.min(8, this.inhalersLeft + 1);
+        return { ok: true, message: 'Looted Death Crate (+100 Tokens, +1 Inhaler)!' };
+      }
+    }
+    for (const t of this.tokenStacks) {
+      if (!t.collected && Math.hypot(t.x - playerPos.x, t.z - playerPos.z) < 3.6) {
+        t.collected = true;
+        t.mesh.visible = false;
+        this.addPlayerTokens(t.amount, 'Picked up Token Stack');
+        return { ok: true, message: `Picked up Token Stack (+${t.amount} Tokens)!` };
+      }
+    }
+    return null;
+  }
+
+  private getLivingSquadAnchor(squadId: number, fallback: { x: number; z: number }): { x: number; z: number } {
+    if (squadId === 0 && this.playerState !== 'dead') {
+      return { x: this.lastPlayerX, z: this.lastPlayerZ };
+    }
+    const living = this.bots.find((b) => b.squadId === squadId && b.state === 'alive');
+    if (living) return { x: living.x, z: living.z };
+    return fallback;
+  }
+
   /**
-   * Applies REAL weapon damage to a specific bot (never fake, strict head > body).
-   * Returns { hit, killed, damage, remainingHp }.
+   * Applies REAL weapon damage to an enemy bot (strict head > body, never hits teammates!).
+   * Supports Knockdown -> Squad Wipe -> +100 Kill / +150 Headshot Kill Tokens!
    */
   public applyPlayerDamageToBot(
     botId: string,
@@ -482,7 +859,7 @@ export class BattleRoyaleMatchSystem {
   ): { applied: boolean; killed: boolean; damage: number; remainingHp: number; botName: string; streak: number } {
     const bot = this.bots.find((b) => b.id === botId);
     const weapon = getWeaponById(weaponId);
-    if (!bot || !bot.alive || !weapon) {
+    if (!bot || !bot.alive || bot.isTeammate || !weapon) {
       return { applied: false, killed: false, damage: 0, remainingHp: 0, botName: '', streak: 0 };
     }
 
@@ -492,24 +869,23 @@ export class BattleRoyaleMatchSystem {
 
     let killed = false;
     if (bot.hp <= 0) {
-      this.triggerBotEliminationFX(bot);
-      this.playerKills++;
-      if (hitZone === 'head') this.playerHeadshots++;
-      if (this.elapsedMatchSec - this.lastPlayerKillSec <= 12) {
-        this.playerKillStreak++;
+      if (bot.state === 'alive' && this.hasStandingSquadmate(bot.squadId, bot.id)) {
+        // Knock down enemy!
+        bot.state = 'knocked';
+        bot.hp = 100;
+        bot.bleedoutSec = KNOCKED_BLEEDOUT_SEC;
+        this.onSquadAlert?.(`Enemy Knocked: ${bot.name}! Push!`, 'info');
       } else {
-        this.playerKillStreak = 1;
+        // Eliminate bot (or finish knocked bot)
+        this.eliminateBot(bot, 'YOU', weapon.name, hitZone === 'head', true);
+        killed = true;
       }
-      this.lastPlayerKillSec = this.elapsedMatchSec;
-      killed = true;
-      this.pushKillFeed(`YOU eliminated ${bot.name} (${weapon.name}${hitZone === 'head' ? ' HEADSHOT' : ''})`, hitZone === 'head');
-      this.checkVictory();
-    } else if (bot.glooWallsLeft > 0 && bot.glooCooldownSec <= 0 && bot.tier !== 'noob') {
-      // Tactical reaction: Advanced & Normal-Advanced bots deploy a real Gloo Wall when hit!
-      const deployChance = bot.tier === 'advanced' ? 0.85 : 0.45;
+      this.checkSquadWipe(bot.squadId, 'YOU', weapon.name, hitZone === 'head', true);
+    } else if (bot.state === 'alive' && bot.glooWallsLeft > 0 && bot.glooCooldownSec <= 0 && bot.tier !== 'noob') {
+      const deployChance = bot.tier === 'advanced' ? 0.78 : 0.42;
       if (Math.random() < deployChance) {
         bot.glooWallsLeft--;
-        bot.glooCooldownSec = 6.0;
+        bot.glooCooldownSec = 6.5;
         glooWalls.deploySmartWall(bot.id, bot.x, bot.z, bot.yaw, physics, 2.8);
       }
     }
@@ -517,9 +893,97 @@ export class BattleRoyaleMatchSystem {
     return { applied: true, killed, damage: dmg, remainingHp: bot.hp, botName: bot.name, streak: killed ? this.playerKillStreak : 0 };
   }
 
-  /**
-   * Finds the nearest visible alive bot within cone for Settings -> Auto-Lock (BODY ONLY, never head!).
-   */
+  private hasStandingSquadmate(squadId: number, excludeId: string): boolean {
+    if (squadId === 0 && excludeId !== 'player' && this.playerState === 'alive') return true;
+    return this.bots.some((b) => b.squadId === squadId && b.id !== excludeId && b.state === 'alive');
+  }
+
+  private eliminateBot(
+    bot: BotCombatant,
+    killerName: string,
+    weaponName: string,
+    headshot: boolean,
+    byPlayer: boolean
+  ): void {
+    if (bot.state === 'dead') return;
+    bot.state = 'dead';
+    bot.alive = false;
+    bot.hp = 0;
+    bot.dyingTimer = 1.5;
+
+    // Drop glowing amber loot crate right where they fell
+    if (this.deathCrates.length >= 45) {
+      const oldest = this.deathCrates.shift();
+      if (oldest) this.group.remove(oldest.mesh);
+    }
+    const crate = new THREE.Mesh(this.crateGeo, this.crateMat);
+    crate.position.set(bot.x, bot.y + 0.24, bot.z);
+    crate.rotation.y = bot.yaw;
+    this.group.add(crate);
+    this.deathCrates.push({ id: `crate_${bot.id}_${Math.round(this.elapsedMatchSec)}`, mesh: crate, x: bot.x, y: bot.y, z: bot.z, age: 0, looted: false });
+
+    if (this.deathPuffs.length < 24) {
+      const puff = new THREE.Mesh(this.deathPuffGeo, this.deathPuffMat);
+      puff.position.set(bot.x, bot.y + 1.1, bot.z);
+      this.group.add(puff);
+      this.deathPuffs.push({ mesh: puff, age: 0, maxAge: 0.45 });
+    }
+
+    if (byPlayer) {
+      this.playerKills++;
+      if (headshot) this.playerHeadshots++;
+      if (this.elapsedMatchSec - this.lastPlayerKillSec <= 12) {
+        this.playerKillStreak++;
+      } else {
+        this.playerKillStreak = 1;
+      }
+      this.lastPlayerKillSec = this.elapsedMatchSec;
+      const tokenReward = headshot ? 150 : 100;
+      this.addPlayerTokens(tokenReward, headshot ? 'HEADSHOT KILL!' : 'ELIMINATION!');
+    }
+
+    if (bot.isTeammate) {
+      this.onSquadAlert?.(`☠ ${bot.name} Eliminated! Buy Revival Card (500) at a Shop!`, 'warn');
+    }
+
+    this.pushKillFeed(`${killerName} eliminated ${bot.name} (${weaponName}${headshot ? ' HS' : ''})`, headshot);
+    this.checkVictory();
+  }
+
+  private checkSquadWipe(
+    squadId: number,
+    killerName: string,
+    weaponName: string,
+    headshot: boolean,
+    byPlayer: boolean
+  ): void {
+    const sq = this.squads[squadId];
+    if (!sq || sq.eliminated) return;
+
+    const anyStanding =
+      (squadId === 0 && this.playerState === 'alive') ||
+      this.bots.some((b) => b.squadId === squadId && b.state === 'alive');
+    if (anyStanding) return;
+
+    // Every member of this squad is knocked or dead -> INSTANT SQUAD WIPE!
+    sq.eliminated = true;
+    for (const b of this.bots) {
+      if (b.squadId === squadId && b.state !== 'dead') {
+        this.eliminateBot(b, killerName, weaponName, headshot, byPlayer);
+      }
+    }
+    if (squadId === 0 && this.playerState !== 'dead') {
+      this.playerState = 'dead';
+      this.playerHp = 0;
+      this.recordPlayerElimination(
+        this.lastKillerInfo.name,
+        this.lastKillerInfo.weapon,
+        this.lastKillerInfo.dist,
+        this.lastKillerInfo.isStorm
+      );
+    }
+  }
+
   public findAutoLockBodyTarget(
     eyePos: THREE.Vector3,
     aimDir: THREE.Vector3,
@@ -532,17 +996,15 @@ export class BattleRoyaleMatchSystem {
 
     for (let i = 0; i < this.bots.length; i++) {
       const b = this.bots[i];
-      if (!b.alive) continue;
-      // Strictly target torso/chest center (y + 1.25m), NEVER head (y + 2.08m)
-      const bodyPos = new THREE.Vector3(b.x, b.y + 1.25, b.z);
+      if (!b.alive || b.isTeammate) continue;
+      const bodyY = b.state === 'knocked' ? b.y + 0.55 : b.y + 1.25;
+      const bodyPos = new THREE.Vector3(b.x, bodyY, b.z);
       toTarget.subVectors(bodyPos, eyePos);
       const dist = toTarget.length();
       if (dist < 1.5 || dist > maxDist) continue;
       toTarget.divideScalar(dist);
       const dot = aimDir.dot(toTarget);
       if (dot < Math.cos(maxAngleRad)) continue;
-
-      // Verify line of sight is not blocked by opaque walls, rocks, trees, or Gloo Walls
       if (this.isSegmentOccluded(eyePos, bodyPos, physics)) continue;
 
       const angle = Math.acos(Math.max(-1, Math.min(1, dot)));
@@ -551,7 +1013,6 @@ export class BattleRoyaleMatchSystem {
         best = { bot: b, bodyWorldPos: bodyPos, score };
       }
     }
-
     return best ? { bot: best.bot, bodyWorldPos: best.bodyWorldPos } : null;
   }
 
@@ -602,7 +1063,8 @@ export class BattleRoyaleMatchSystem {
     playerPos: { x: number; y: number; z: number },
     steerInput: { forward: number; right: number; yaw: number },
     physics: PhysicsWorld,
-    glooWalls: GlooWallSystem
+    glooWalls: GlooWallSystem,
+    isHoldingInteract = false
   ): { landedPos?: THREE.Vector3 } {
     // Smart Gloo Wall auto-regeneration: +1 every 60s when below max (5)
     if (this.playerGlooWalls < MAX_GLOO_WALLS) {
@@ -619,41 +1081,92 @@ export class BattleRoyaleMatchSystem {
     this.lastPlayerZ = playerPos.z;
     if (this.phase === 'free_roam') return {};
     this.elapsedMatchSec += dt;
-    // Advancing 5-phase Safe Zone (shrinks steadily from 2250m down to 25m!)
-    const shrinkRate = this.safeZoneRadius > 1200 ? 11.5 : this.safeZoneRadius > 550 ? 8.5 : this.safeZoneRadius > 180 ? 5.2 : 2.6;
+
+    // Cooldowns on launch pads & spinning token stacks
+    for (const pad of this.launchPads) {
+      if (pad.cooldownSec > 0) pad.cooldownSec = Math.max(0, pad.cooldownSec - dt);
+    }
+    for (const t of this.tokenStacks) {
+      if (!t.collected && Math.hypot(t.x - playerPos.x, t.z - playerPos.z) < 2.2 && this.phase === 'active' && this.playerState === 'alive') {
+        t.collected = true;
+        t.mesh.visible = false;
+        this.addPlayerTokens(t.amount, 'Ground Token Stack');
+      }
+    }
+
+    // Auto-trigger Launch Pad when player steps directly onto its center ring!
+    if (this.phase === 'active' && this.playerState === 'alive') {
+      for (const pad of this.launchPads) {
+        if (pad.cooldownSec <= 0 && Math.hypot(pad.x - playerPos.x, pad.z - playerPos.z) < 2.15) {
+          this.triggerLaunchPad(pad.id, steerInput.yaw);
+          break;
+        }
+      }
+    }
+
+    // Advancing 5-phase Safe Zone (shrinks smoothly from 2250m down to 25m)
+    const shrinkRate = this.safeZoneRadius > 1200 ? 10.5 : this.safeZoneRadius > 550 ? 7.8 : this.safeZoneRadius > 180 ? 4.8 : 2.4;
     this.safeZoneRadius = Math.max(25, this.safeZoneRadius - shrinkRate * dt);
     this.safeZonePhase =
       this.safeZoneRadius > 1400 ? 1 :
       this.safeZoneRadius > 750 ? 2 :
       this.safeZoneRadius > 320 ? 3 :
       this.safeZoneRadius > 110 ? 4 : 5;
+
+    // Surviving a Safe Zone phase awards +100 Tokens!
+    if (this.safeZonePhase > this.prevSafeZonePhase && this.phase === 'active' && this.playerState !== 'dead') {
+      this.prevSafeZonePhase = this.safeZonePhase;
+      this.addPlayerTokens(100, `Survived Zone Phase ${this.safeZonePhase - 1}`);
+    }
+
     this.safeZoneWallMesh.position.set(this.safeZoneCenter.x, 180, this.safeZoneCenter.y);
     this.safeZoneWallMesh.scale.set(this.safeZoneRadius, 1, this.safeZoneRadius);
 
-    // Constant Safe Zone damage to Player if outside the advancing zone during active match
+    // Player bleed-out timer while knocked
+    if (this.phase === 'active' && this.playerState === 'knocked') {
+      this.playerBleedoutSec = Math.max(0, this.playerBleedoutSec - dt);
+      if (this.playerBleedoutSec <= 0) {
+        this.playerState = 'dead';
+        this.playerHp = 0;
+        this.recordPlayerElimination(this.lastKillerInfo.name, this.lastKillerInfo.weapon, this.lastKillerInfo.dist, this.lastKillerInfo.isStorm);
+      }
+    }
+
+    // Player hold-[E] 5-second revive of nearby knocked teammate!
+    if (this.phase === 'active' && this.playerState === 'alive' && isHoldingInteract) {
+      const knockedAlly = this.bots.find(
+        (b) => b.isTeammate && b.state === 'knocked' && Math.hypot(b.x - playerPos.x, b.z - playerPos.z) < 4.5
+      );
+      if (knockedAlly) {
+        this.revivingTeammateId = knockedAlly.id;
+        this.playerReviveProgressSec += dt;
+        if (this.playerReviveProgressSec >= REVIVE_DURATION_SEC) {
+          knockedAlly.state = 'alive';
+          knockedAlly.hp = 60;
+          knockedAlly.bleedoutSec = KNOCKED_BLEEDOUT_SEC;
+          this.revivingTeammateId = null;
+          this.playerReviveProgressSec = 0;
+          this.onSquadAlert?.(`✅ Revived ${knockedAlly.name}!`, 'good');
+        }
+      } else {
+        this.revivingTeammateId = null;
+        this.playerReviveProgressSec = 0;
+      }
+    } else {
+      this.revivingTeammateId = null;
+      this.playerReviveProgressSec = 0;
+    }
+
+    // Constant Safe Zone damage to Player if outside the advancing zone
     const zoneDps = this.safeZonePhase === 1 ? 2 : this.safeZonePhase === 2 ? 4 : this.safeZonePhase === 3 ? 7 : this.safeZonePhase === 4 ? 12 : 18;
-    if (this.phase === 'active' && this.playerHp > 0) {
+    if (this.phase === 'active' && this.playerState !== 'dead') {
       const distFromZone = Math.hypot(playerPos.x - this.safeZoneCenter.x, playerPos.z - this.safeZoneCenter.y);
       if (distFromZone > this.safeZoneRadius) {
         this.playerZoneDmgAcc += zoneDps * dt;
         if (this.playerZoneDmgAcc >= 1) {
           const tickDmg = Math.floor(this.playerZoneDmgAcc);
           this.playerZoneDmgAcc -= tickDmg;
-          this.playerHp = Math.max(0, this.playerHp - tickDmg);
-          this.onPlayerDamaged?.({
-            attackerName: 'Safe Zone Storm',
-            attackerX: this.safeZoneCenter.x,
-            attackerZ: this.safeZoneCenter.y,
-            weaponName: 'Storm',
-            damage: tickDmg,
-            zone: 'storm',
-            distanceMeters: Math.round(distFromZone - this.safeZoneRadius),
-            isStorm: true
-          });
-          if (this.playerHp <= 0) {
-            this.recordPlayerElimination('Safe Zone Storm', 'Storm', Math.round(distFromZone - this.safeZoneRadius), true);
-            this.pushKillFeed('YOU were eliminated by the Safe Zone Storm', false);
-          }
+          this.applyDamageToPlayer(tickDmg, 'Safe Zone Storm', 'Storm', this.safeZoneCenter.x, this.safeZoneCenter.y, Math.round(distFromZone - this.safeZoneRadius), 'storm', true);
         }
       } else {
         this.playerZoneDmgAcc = 0;
@@ -670,45 +1183,94 @@ export class BattleRoyaleMatchSystem {
       }
     }
 
-    // 2. Skydiving & auto-parachute landing
+    // 2. Skydiving & Launch Pad parabolic gliding -> smooth landing
     let landedPos: THREE.Vector3 | undefined;
     if (this.phase === 'skydiving') {
       const groundY = physics.sampleHardFloor(this.skydivePos.x, this.skydivePos.z);
       const altitude = this.skydivePos.y - groundY;
-      if (altitude <= 38) {
-        this.parachuteOpen = true;
+
+      if (this.isLaunchPadGlide) {
+        this.skydiveVel.y -= 18.5 * dt;
+        if (this.skydiveVel.y < -12 && altitude <= 35) {
+          this.parachuteOpen = true;
+          this.skydiveVel.y = -9.5;
+        }
+        const fwdX = -Math.sin(steerInput.yaw);
+        const fwdZ = -Math.cos(steerInput.yaw);
+        this.skydivePos.x += (this.skydiveVel.x + fwdX * steerInput.forward * 14) * dt;
+        this.skydivePos.z += (this.skydiveVel.z + fwdZ * steerInput.forward * 14) * dt;
+        this.skydivePos.y += this.skydiveVel.y * dt;
+      } else {
+        if (altitude <= 38) this.parachuteOpen = true;
+        this.skydiveVel.y = this.parachuteOpen ? -9.5 : -30.0;
+        const horizSpeed = this.parachuteOpen ? 18 : 34;
+        const fwdX = -Math.sin(steerInput.yaw);
+        const fwdZ = -Math.cos(steerInput.yaw);
+        const rightX = Math.cos(steerInput.yaw);
+        const rightZ = -Math.sin(steerInput.yaw);
+        this.skydivePos.x += (fwdX * steerInput.forward + rightX * steerInput.right) * horizSpeed * dt;
+        this.skydivePos.z += (fwdZ * steerInput.forward + rightZ * steerInput.right) * horizSpeed * dt;
+        this.skydivePos.y += this.skydiveVel.y * dt;
       }
-      this.skydiveVelY = this.parachuteOpen ? -9.5 : -30.0;
-      const horizSpeed = this.parachuteOpen ? 18 : 34;
 
-      const fwdX = -Math.sin(steerInput.yaw);
-      const fwdZ = -Math.cos(steerInput.yaw);
-      const rightX = Math.cos(steerInput.yaw);
-      const rightZ = -Math.sin(steerInput.yaw);
-
-      this.skydivePos.x += (fwdX * steerInput.forward + rightX * steerInput.right) * horizSpeed * dt;
-      this.skydivePos.z += (fwdZ * steerInput.forward + rightZ * steerInput.right) * horizSpeed * dt;
-      this.skydivePos.y += this.skydiveVelY * dt;
+      this.skydivePos.x = Math.max(-2320, Math.min(2320, this.skydivePos.x));
+      this.skydivePos.z = Math.max(-2320, Math.min(2320, this.skydivePos.z));
 
       const newFloor = physics.sampleHardFloor(this.skydivePos.x, this.skydivePos.z);
-      if (this.skydivePos.y <= newFloor + 0.2) {
+      if (this.skydivePos.y <= newFloor + 0.25 && this.skydiveVel.y <= 0) {
         this.skydivePos.y = newFloor + 0.1;
         this.phase = 'active';
         this.planeGroup.visible = false;
+        const wasInitialDrop = !this.isLaunchPadGlide;
+        this.isLaunchPadGlide = false;
         landedPos = this.skydivePos.clone();
+
+        // Land your 3 AI Teammates right near you on initial plane drop!
+        if (wasInitialDrop) {
+          const allies = this.bots.filter((b) => b.isTeammate && b.state === 'alive');
+          allies.forEach((a, idx) => {
+            const ang = (idx / 3) * Math.PI * 2;
+            a.x = Math.max(-2280, Math.min(2280, landedPos!.x + Math.cos(ang) * 9));
+            a.z = Math.max(-2280, Math.min(2280, landedPos!.z + Math.sin(ang) * 9));
+            a.y = physics.sampleHardFloor(a.x, a.z);
+          });
+        }
       }
     }
 
-    // 3. Offline 99-Bot AI simulation (batched for weak-phone performance, bots fight each other & player!)
+    // 3. 3-Tier AI Brain ("Distance LOD") for all 399 bots (Trick #1)
     if (this.phase === 'active' || this.phase === 'plane_drop' || this.phase === 'skydiving') {
-      const batchSize = this.phase === 'active' ? 32 : 6;
-      const effDt = dt * (this.bots.length / batchSize);
-      for (let step = 0; step < batchSize; step++) {
-        const idx = this.botTickCursor % this.bots.length;
-        this.botTickCursor++;
-        const bot = this.bots[idx];
-        if (!bot || !bot.alive) continue;
-        this.tickSingleBot(bot, effDt, playerPos, physics, glooWalls);
+      this.mediumLodAcc += dt;
+      this.farLodAcc += dt;
+      this.rigPoolAcc += dt;
+
+      const runMedium = this.mediumLodAcc >= 0.14; // ~7 Hz for 180-400m bots
+      const medDt = runMedium ? this.mediumLodAcc : 0;
+      if (runMedium) this.mediumLodAcc = 0;
+
+      // Tier 1 (Close 0-180m) every frame + Tier 2 (Medium 180-400m) at ~7 Hz
+      for (let i = 0; i < this.bots.length; i++) {
+        const bot = this.bots[i];
+        if (!bot.alive) continue;
+        const dPlayer = Math.hypot(bot.x - playerPos.x, bot.z - playerPos.z);
+        if (dPlayer <= 180 || bot.isTeammate) {
+          this.tickCloseOrMediumBot(bot, dt, playerPos, physics, glooWalls, true);
+        } else if (dPlayer <= 400 && runMedium) {
+          this.tickCloseOrMediumBot(bot, medDt, playerPos, physics, glooWalls, false);
+        }
+      }
+
+      // Tier 3 (Far 400m+, ~350 players): Zero 3D meshes, realistic squad-level math every 1.2s
+      if (this.farLodAcc >= 1.2) {
+        const fDt = this.farLodAcc;
+        this.farLodAcc = 0;
+        this.tickFarSquadsLOD(fDt, playerPos, physics);
+      }
+
+      // Bind the 48-Rig GPU Pool dynamically to the closest bots within 180m!
+      if (this.rigPoolAcc >= 0.15) {
+        this.rigPoolAcc = 0;
+        this.syncRigPool(playerPos);
       }
     }
 
@@ -716,188 +1278,436 @@ export class BattleRoyaleMatchSystem {
     return { landedPos };
   }
 
-  private tickSingleBot(
+  private applyDamageToPlayer(
+    rawDmg: number,
+    attackerName: string,
+    weaponName: string,
+    attackerX: number,
+    attackerZ: number,
+    dist: number,
+    zone: 'head' | 'body' | 'storm',
+    isStorm: boolean
+  ): void {
+    if (this.playerState === 'dead') return;
+    let dmg = rawDmg;
+    if (!isStorm && this.playerArmor > 0) {
+      const absorbed = Math.min(this.playerArmor, Math.round(dmg * 0.4));
+      this.playerArmor = Math.max(0, this.playerArmor - absorbed);
+      dmg = Math.max(2, dmg - absorbed);
+    }
+
+    this.playerHp = Math.max(0, this.playerHp - dmg);
+    this.lastKillerInfo = { name: attackerName, weapon: weaponName, dist, isStorm };
+    this.onPlayerDamaged?.({
+      attackerName,
+      attackerX,
+      attackerZ,
+      weaponName,
+      damage: dmg,
+      zone,
+      distanceMeters: dist,
+      isStorm
+    });
+
+    if (this.playerHp <= 0) {
+      if (this.playerState === 'alive' && this.hasStandingSquadmate(0, 'player')) {
+        // Player gets KNOCKED instead of instant death when teammates are still standing!
+        this.playerState = 'knocked';
+        this.playerHp = 100;
+        this.playerBleedoutSec = KNOCKED_BLEEDOUT_SEC;
+        this.onSquadAlert?.('⚠ YOU ARE KNOCKED! Crawl to cover — Teammate coming with Gloo Wall!', 'warn');
+      } else {
+        this.playerState = 'dead';
+        this.checkSquadWipe(0, attackerName, weaponName, zone === 'head', false);
+        if (this.phase !== 'eliminated') {
+          this.recordPlayerElimination(attackerName, weaponName, dist, isStorm);
+        }
+        this.pushKillFeed(`${attackerName} eliminated YOU (${weaponName})`, zone === 'head');
+      }
+    }
+  }
+
+  private tickCloseOrMediumBot(
     bot: BotCombatant,
     dt: number,
     playerPos: { x: number; y: number; z: number },
     physics: PhysicsWorld,
-    glooWalls: GlooWallSystem
+    glooWalls: GlooWallSystem,
+    isCloseTier: boolean
   ): void {
+    // Handle Knocked bleed-out
+    if (bot.state === 'knocked') {
+      bot.bleedoutSec = Math.max(0, bot.bleedoutSec - dt);
+      if (bot.bleedoutSec <= 0) {
+        this.eliminateBot(bot, 'Bleed-Out', 'Knockdown', false, false);
+        this.checkSquadWipe(bot.squadId, 'Bleed-Out', 'Knockdown', false, false);
+      }
+      return;
+    }
+
     bot.fireCooldownSec = Math.max(0, bot.fireCooldownSec - dt);
     bot.glooCooldownSec = Math.max(0, bot.glooCooldownSec - dt);
     bot.strafeTimer -= dt;
     if (bot.strafeTimer <= 0) {
       bot.strafeDir = -bot.strafeDir;
-      bot.strafeTimer = 1.4 + Math.random() * 2.2;
+      bot.strafeTimer = 1.4 + Math.random() * 2.0;
     }
 
-    // Find nearest combat target (either player if match active, or another alive bot)
-    let nearestTarget: { kind: 'player' | 'bot'; x: number; y: number; z: number; dist: number; botRef?: BotCombatant } | null = null;
-    const engageRange = bot.tier === 'advanced' ? 105 : bot.tier === 'normal_advanced' ? 80 : 50;
-
-    if (this.phase === 'active' && this.playerHp > 0) {
-      const dp = Math.hypot(playerPos.x - bot.x, playerPos.z - bot.z);
-      if (dp < engageRange) {
-        nearestTarget = { kind: 'player', x: playerPos.x, y: playerPos.y, z: playerPos.z, dist: dp };
-      }
+    // 1. Priority Tactic: Revive knocked squadmate (or knocked Player!) with Smart Gloo Wall + 5s Revive!
+    let knockedMate: { id: string; x: number; z: number; isPlayer: boolean } | null = null;
+    if (bot.isTeammate && this.playerState === 'knocked') {
+      knockedMate = { id: 'player', x: playerPos.x, z: playerPos.z, isPlayer: true };
+    } else {
+      const dm = this.bots.find((b) => b.squadId === bot.squadId && b.id !== bot.id && b.state === 'knocked');
+      if (dm) knockedMate = { id: dm.id, x: dm.x, z: dm.z, isPlayer: false };
     }
 
-    // Check subset of nearby bots for realistic bot-vs-bot firefights across the island
-    for (let i = 0; i < this.bots.length; i++) {
-      const other = this.bots[i];
-      if (!other.alive || other.id === bot.id) continue;
-      const d = Math.hypot(other.x - bot.x, other.z - bot.z);
-      if (d < engageRange && (!nearestTarget || d < nearestTarget.dist)) {
-        nearestTarget = { kind: 'bot', x: other.x, y: other.y, z: other.z, dist: d, botRef: other };
-      }
-    }
-
-    if (nearestTarget) {
-      // Face target & strafe
-      const dx = nearestTarget.x - bot.x;
-      const dz = nearestTarget.z - bot.z;
-      bot.yaw = Math.atan2(-dx, -dz);
-      const strafeSpeed = bot.tier === 'advanced' ? 4.2 : bot.tier === 'normal_advanced' ? 2.6 : 1.0;
-      const rx = Math.cos(bot.yaw) * bot.strafeDir;
-      const rz = -Math.sin(bot.yaw) * bot.strafeDir;
-      bot.x += rx * strafeSpeed * dt;
-      bot.z += rz * strafeSpeed * dt;
-
-      // Fire real ballistic shot respecting opaque walls/rocks/trees/Gloo Walls
-      if (bot.fireCooldownSec <= 0) {
-        const wpn = getWeaponById(bot.weaponId);
-        if (wpn) {
-          const from = new THREE.Vector3(bot.x, bot.y + 1.45, bot.z);
-          const to = new THREE.Vector3(nearestTarget.x, nearestTarget.y + 1.15, nearestTarget.z);
-          const blocked = this.isSegmentOccluded(from, to, physics);
-
-          const cadence = bot.tier === 'advanced' ? 0.58 : bot.tier === 'normal_advanced' ? 0.85 : 1.40;
-          bot.fireCooldownSec = cadence + Math.random() * 0.28;
-
-          if (!blocked) {
-            const hitChance =
-              (bot.tier === 'advanced' ? 0.32 : bot.tier === 'normal_advanced' ? 0.21 : 0.09) *
-              Math.max(0.25, 1 - nearestTarget.dist / 130);
-
-            if (Math.random() < hitChance) {
-              const hsChance = bot.tier === 'advanced' ? 0.14 : bot.tier === 'normal_advanced' ? 0.07 : 0.02;
-              const zone: 'head' | 'body' = Math.random() < hsChance ? 'head' : 'body';
-              const dmg = computeRealWeaponDamage(wpn, zone, nearestTarget.dist);
-
-              if (nearestTarget.kind === 'player') {
-                const fairDmg = Math.max(6, Math.round(dmg * 0.65));
-                this.playerHp = Math.max(0, this.playerHp - fairDmg);
-                bot.damageDealt += fairDmg;
-                this.onPlayerDamaged?.({
-                  attackerName: bot.name,
-                  attackerX: bot.x,
-                  attackerZ: bot.z,
-                  weaponName: wpn.name,
-                  damage: fairDmg,
-                  zone,
-                  distanceMeters: Math.round(nearestTarget.dist),
-                  isStorm: false
-                });
-                if (this.playerHp <= 0) {
-                  bot.kills++;
-                  if (zone === 'head') bot.headshots++;
-                  this.recordPlayerElimination(bot.name, wpn.name, Math.round(nearestTarget.dist), false);
-                  this.pushKillFeed(`${bot.name} eliminated YOU (${wpn.name})`, zone === 'head');
-                }
-              } else if (nearestTarget.botRef && nearestTarget.botRef.alive) {
-                const victim = nearestTarget.botRef;
-                victim.hp = Math.max(0, victim.hp - dmg);
-                bot.damageDealt += dmg;
-
-                // Victim bot deploys Gloo Wall tactically if still alive
-                if (victim.hp > 0 && victim.glooWallsLeft > 0 && victim.glooCooldownSec <= 0 && victim.tier !== 'noob') {
-                  if (Math.random() < (victim.tier === 'advanced' ? 0.65 : 0.25)) {
-                    victim.glooWallsLeft--;
-                    victim.glooCooldownSec = 8.0;
-                    glooWalls.deploySmartWall(victim.id, victim.x, victim.z, Math.atan2(-(bot.x - victim.x), -(bot.z - victim.z)), physics, 2.8);
-                  }
-                }
-
-                if (victim.hp <= 0) {
-                  this.triggerBotEliminationFX(victim);
-                  bot.kills++;
-                  if (zone === 'head') bot.headshots++;
-                  this.pushKillFeed(`${bot.name} eliminated ${victim.name}`, zone === 'head');
-                  this.checkVictory();
-                }
-              }
+    if (knockedMate) {
+      const dMate = Math.hypot(knockedMate.x - bot.x, knockedMate.z - bot.z);
+      if (dMate > 3.2) {
+        const dx = knockedMate.x - bot.x;
+        const dz = knockedMate.z - bot.z;
+        bot.yaw = Math.atan2(-dx, -dz);
+        bot.x += (dx / dMate) * (bot.speed * 1.15) * dt;
+        bot.z += (dz / dMate) * (bot.speed * 1.15) * dt;
+        bot.reviveProgressSec = 0;
+      } else {
+        // Throw a protective Smart Gloo Wall toward threat before reviving!
+        if (isCloseTier && bot.glooWallsLeft > 0 && bot.glooCooldownSec <= 0) {
+          bot.glooWallsLeft--;
+          bot.glooCooldownSec = 10.0;
+          glooWalls.deploySmartWall(bot.id, bot.x, bot.z, bot.yaw + Math.PI, physics, 2.8);
+          if (knockedMate.isPlayer) {
+            this.onSquadAlert?.(`🛡 ${bot.name} threw a Gloo Wall & is reviving you!`, 'good');
+          }
+        }
+        bot.reviveProgressSec += dt;
+        if (bot.reviveProgressSec >= REVIVE_DURATION_SEC) {
+          bot.reviveProgressSec = 0;
+          if (knockedMate.isPlayer && this.playerState === 'knocked') {
+            this.playerState = 'alive';
+            this.playerHp = 80;
+            this.playerBleedoutSec = KNOCKED_BLEEDOUT_SEC;
+            this.onSquadAlert?.(`✅ ${bot.name} Revived You! (+80 HP)`, 'good');
+          } else {
+            const allyRef = this.bots.find((b) => b.id === knockedMate!.id);
+            if (allyRef && allyRef.state === 'knocked') {
+              allyRef.state = 'alive';
+              allyRef.hp = 80;
+              allyRef.bleedoutSec = KNOCKED_BLEEDOUT_SEC;
+              if (bot.isTeammate) this.onSquadAlert?.(`✅ ${bot.name} revived ${allyRef.name}!`, 'good');
             }
           }
         }
       }
     } else {
-      // Bots have full radar awareness: if outside Safe Zone sprint inward, else hunt nearest combatant (player or bot)!
-      const distToZoneCenter = Math.hypot(bot.x - this.safeZoneCenter.x, bot.z - this.safeZoneCenter.y);
-      if (distToZoneCenter > this.safeZoneRadius * 0.90) {
-        bot.targetPos.x = this.safeZoneCenter.x;
-        bot.targetPos.z = this.safeZoneCenter.y;
-      } else if (Math.hypot(bot.targetPos.x - bot.x, bot.targetPos.z - bot.z) < 18) {
-        // Pick nearest radar contact (player or another alive bot) to hunt!
-        let huntX = this.safeZoneCenter.x;
-        let huntZ = this.safeZoneCenter.y;
-        let bestD = Infinity;
-        if (this.phase === 'active' && this.playerHp > 0) {
-          const dp = Math.hypot(playerPos.x - bot.x, playerPos.z - bot.z);
-          if (dp < bestD) {
-            bestD = dp;
-            huntX = playerPos.x;
-            huntZ = playerPos.z;
-          }
+      // 2. Find nearest ENEMY target (never shoot own squadmates!)
+      let nearestEnemy: { kind: 'player' | 'bot'; x: number; y: number; z: number; dist: number; botRef?: BotCombatant } | null = null;
+      const engageRange = isCloseTier ? (bot.tier === 'advanced' ? 115 : 85) : 90;
+
+      if (!bot.isTeammate && this.phase === 'active' && this.playerState !== 'dead') {
+        const dp = Math.hypot(playerPos.x - bot.x, playerPos.z - bot.z);
+        if (dp < engageRange) {
+          nearestEnemy = { kind: 'player', x: playerPos.x, y: playerPos.y, z: playerPos.z, dist: dp };
         }
-        // Sample 16 other alive bots for fast O(1) radar hunting across 199 bots
-        for (let k = 0; k < 16; k++) {
-          const other = this.bots[(k * 13 + Math.floor(this.elapsedMatchSec * 7)) % this.bots.length];
-          if (!other || !other.alive || other.id === bot.id) continue;
-          const d = Math.hypot(other.x - bot.x, other.z - bot.z);
-          if (d < bestD) {
-            bestD = d;
-            huntX = other.x;
-            huntZ = other.z;
-          }
-        }
-        bot.targetPos.x = huntX;
-        bot.targetPos.z = huntZ;
       }
 
-      const dx = bot.targetPos.x - bot.x;
-      const dz = bot.targetPos.z - bot.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > 1.5) {
+      // Check nearby enemy bots
+      const stepStride = isCloseTier ? 1 : 3;
+      for (let i = 0; i < this.bots.length; i += stepStride) {
+        const other = this.bots[i];
+        if (!other.alive || other.squadId === bot.squadId) continue;
+        const d = Math.hypot(other.x - bot.x, other.z - bot.z);
+        if (d < engageRange && (!nearestEnemy || d < nearestEnemy.dist)) {
+          nearestEnemy = { kind: 'bot', x: other.x, y: other.y, z: other.z, dist: d, botRef: other };
+        }
+      }
+
+      if (nearestEnemy) {
+        const dx = nearestEnemy.x - bot.x;
+        const dz = nearestEnemy.z - bot.z;
         bot.yaw = Math.atan2(-dx, -dz);
-        bot.x += (dx / dist) * bot.speed * dt;
-        bot.z += (dz / dist) * bot.speed * dt;
+
+        // Flank & Rush tactic: if enemy is knocked, 2 squadmates rush while others hold cover!
+        const enemyIsKnocked = nearestEnemy.botRef?.state === 'knocked' || (nearestEnemy.kind === 'player' && this.playerState === 'knocked');
+        if (enemyIsKnocked && nearestEnemy.dist > 8) {
+          bot.x += (dx / nearestEnemy.dist) * bot.speed * 1.05 * dt;
+          bot.z += (dz / nearestEnemy.dist) * bot.speed * 1.05 * dt;
+        } else {
+          const strafeSpeed = bot.tier === 'advanced' ? 3.8 : 2.3;
+          bot.x += Math.cos(bot.yaw) * bot.strafeDir * strafeSpeed * dt;
+          bot.z += -Math.sin(bot.yaw) * bot.strafeDir * strafeSpeed * dt;
+        }
+
+        // Human-like 0.35s reaction delay + burst firing + mostly body shots!
+        if (bot.reactionTimerSec > 0) {
+          bot.reactionTimerSec = Math.max(0, bot.reactionTimerSec - dt);
+        } else if (bot.fireCooldownSec <= 0) {
+          const wpn = getWeaponById(bot.weaponId);
+          if (wpn) {
+            const from = new THREE.Vector3(bot.x, bot.y + 1.45, bot.z);
+            const to = new THREE.Vector3(nearestEnemy.x, nearestEnemy.y + 1.15, nearestEnemy.z);
+            const blocked = isCloseTier ? this.isSegmentOccluded(from, to, physics) : false;
+
+            bot.burstShotsLeft--;
+            if (bot.burstShotsLeft <= 0) {
+              bot.burstShotsLeft = 3;
+              bot.fireCooldownSec = (bot.tier === 'advanced' ? 0.95 : 1.35) + Math.random() * 0.45;
+            } else {
+              bot.fireCooldownSec = 0.22;
+            }
+
+            if (!blocked) {
+              // Human-like accuracy (mostly body shots, occasional headshots)
+              const baseAcc = bot.tier === 'advanced' ? 0.24 : bot.tier === 'normal_advanced' ? 0.16 : 0.08;
+              const hitChance = baseAcc * Math.max(0.22, 1 - nearestEnemy.dist / 135);
+              if (Math.random() < hitChance) {
+                const hsChance = bot.tier === 'advanced' ? 0.11 : 0.05;
+                const zone: 'head' | 'body' = Math.random() < hsChance ? 'head' : 'body';
+                const dmg = computeRealWeaponDamage(wpn, zone, nearestEnemy.dist);
+
+                if (nearestEnemy.kind === 'player') {
+                  const fairDmg = Math.max(5, Math.round(dmg * 0.58));
+                  bot.damageDealt += fairDmg;
+                  this.applyDamageToPlayer(fairDmg, bot.name, wpn.name, bot.x, bot.z, Math.round(nearestEnemy.dist), zone, false);
+                } else if (nearestEnemy.botRef && nearestEnemy.botRef.alive) {
+                  const v = nearestEnemy.botRef;
+                  v.hp = Math.max(0, v.hp - dmg);
+                  bot.damageDealt += dmg;
+                  if (v.hp > 0 && v.state === 'alive' && isCloseTier && v.glooWallsLeft > 0 && v.glooCooldownSec <= 0) {
+                    if (Math.random() < 0.45) {
+                      v.glooWallsLeft--;
+                      v.glooCooldownSec = 8.0;
+                      glooWalls.deploySmartWall(v.id, v.x, v.z, Math.atan2(-(bot.x - v.x), -(bot.z - v.z)), physics, 2.8);
+                    }
+                  }
+                  if (v.hp <= 0) {
+                    if (v.state === 'alive' && this.hasStandingSquadmate(v.squadId, v.id)) {
+                      v.state = 'knocked';
+                      v.hp = 100;
+                      v.bleedoutSec = KNOCKED_BLEEDOUT_SEC;
+                      if (v.isTeammate) this.onSquadAlert?.(`⚠ Teammate Down: ${v.name}! Hold [E] to revive!`, 'warn');
+                    } else {
+                      bot.kills++;
+                      if (zone === 'head') bot.headshots++;
+                      if (this.squads[bot.squadId]) this.squads[bot.squadId].tokens += zone === 'head' ? 150 : 100;
+                      this.eliminateBot(v, bot.name, wpn.name, zone === 'head', false);
+                    }
+                    this.checkSquadWipe(v.squadId, bot.name, wpn.name, zone === 'head', false);
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else {
+        // 3. No immediate threat -> Teammates follow Player; Enemy squads rotate to Safe Zone or Map Shop!
+        bot.reactionTimerSec = 0.35;
+        if (bot.isTeammate && this.phase === 'active') {
+          const followDist = Math.hypot(playerPos.x - bot.x, playerPos.z - bot.z);
+          if (followDist > 12) {
+            const dx = playerPos.x - bot.x;
+            const dz = playerPos.z - bot.z;
+            bot.yaw = Math.atan2(-dx, -dz);
+            bot.x += (dx / followDist) * Math.min(bot.speed * 1.15, 7.2) * dt;
+            bot.z += (dz / followDist) * Math.min(bot.speed * 1.15, 7.2) * dt;
+          }
+        } else {
+          const sq = this.squads[bot.squadId];
+          const dZone = Math.hypot(bot.x - this.safeZoneCenter.x, bot.z - this.safeZoneCenter.y);
+          if (dZone > this.safeZoneRadius * 0.88) {
+            bot.targetPos.x = this.safeZoneCenter.x;
+            bot.targetPos.z = this.safeZoneCenter.y;
+          } else if (sq && sq.tokens >= SHOP_PRICES.revival_card && this.bots.some((m) => m.squadId === bot.squadId && m.state === 'dead')) {
+            // Shop Revival Tactic: rotate to nearest Shop to buy dead teammate back!
+            const shop = this.findNearestShop(bot.x, bot.z);
+            if (shop) {
+              bot.targetPos.x = shop.x;
+              bot.targetPos.z = shop.z;
+              if (Math.hypot(shop.x - bot.x, shop.z - bot.z) < 6) {
+                sq.tokens -= SHOP_PRICES.revival_card;
+                const deadMates = this.bots.filter((m) => m.squadId === bot.squadId && m.state === 'dead');
+                for (const dm of deadMates) {
+                  dm.x = bot.x + (Math.random() - 0.5) * 6;
+                  dm.z = bot.z + (Math.random() - 0.5) * 6;
+                  dm.y = physics.sampleHardFloor(dm.x, dm.z);
+                  dm.state = 'alive';
+                  dm.alive = true;
+                  dm.hp = MATCH_MAX_HP;
+                  dm.dyingTimer = 0;
+                }
+              }
+            }
+          }
+          const dx = bot.targetPos.x - bot.x;
+          const dz = bot.targetPos.z - bot.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 3.5) {
+            bot.yaw = Math.atan2(-dx, -dz);
+            bot.x += (dx / dist) * bot.speed * dt;
+            bot.z += (dz / dist) * bot.speed * dt;
+          }
+        }
       }
     }
 
-    // Constant Safe Zone storm damage to bots outside the advancing zone!
+    // Safe Zone storm damage to bot
     const botZoneDist = Math.hypot(bot.x - this.safeZoneCenter.x, bot.z - this.safeZoneCenter.y);
     if (botZoneDist > this.safeZoneRadius) {
       const zoneDps = this.safeZonePhase === 1 ? 2 : this.safeZonePhase === 2 ? 4 : this.safeZonePhase === 3 ? 7 : this.safeZonePhase === 4 ? 12 : 18;
       bot.hp = Math.max(0, bot.hp - zoneDps * dt);
       if (bot.hp <= 0) {
-        this.triggerBotEliminationFX(bot);
-        this.pushKillFeed(`${bot.name} was eliminated by Safe Zone`, false);
-        this.checkVictory();
+        this.eliminateBot(bot, 'Safe Zone', 'Storm', false, false);
+        this.checkSquadWipe(bot.squadId, 'Safe Zone', 'Storm', false, false);
         return;
       }
     }
 
     bot.x = Math.max(-2350, Math.min(2350, bot.x));
     bot.z = Math.max(-2350, Math.min(2350, bot.z));
-    bot.y = physics.sampleHardFloor(bot.x, bot.z);
-
-    // Only render bots within 220m of player for crisp weak-phone FPS
-    const distToPlayer = Math.hypot(bot.x - playerPos.x, bot.z - playerPos.z);
-    bot.mesh.visible = bot.alive && distToPlayer < 220;
-    if (bot.mesh.visible) {
+    if (isCloseTier) {
+      bot.y = physics.sampleHardFloor(bot.x, bot.z);
+    }
+    if (bot.mesh) {
       bot.mesh.position.set(bot.x, bot.y, bot.z);
       bot.mesh.rotation.y = bot.yaw + Math.PI;
+      bot.mesh.rotation.x = 0;
     }
+  }
+
+  /**
+   * Tier 3 (Far 400m+, ~350 players): ZERO 3D meshes!
+   * Smoothly rotates squads toward Safe Zone & simulates realistic, gradual Battle Royale skirmishes
+   * (knocks, revives, shop revivals, gradual eliminations over minutes — NOT wiping a squad every 10s).
+   */
+  private tickFarSquadsLOD(dt: number, playerPos: { x: number; z: number }, physics: PhysicsWorld): void {
+    for (let s = 1; s < this.squads.length; s++) {
+      const sq = this.squads[s];
+      if (sq.eliminated) continue;
+
+      const dPlayer = Math.hypot(sq.anchorX - playerPos.x, sq.anchorZ - playerPos.z);
+      if (dPlayer <= 400) continue; // Handled by Close/Medium tiers
+
+      // Move squad anchor smoothly toward Safe Zone
+      const dZone = Math.hypot(sq.anchorX - this.safeZoneCenter.x, sq.anchorZ - this.safeZoneCenter.y);
+      if (dZone > this.safeZoneRadius * 0.85) {
+        const dx = this.safeZoneCenter.x - sq.anchorX;
+        const dz = this.safeZoneCenter.y - sq.anchorZ;
+        const step = Math.min(dZone, 5.2 * dt);
+        sq.anchorX += (dx / Math.max(1, dZone)) * step;
+        sq.anchorZ += (dz / Math.max(1, dZone)) * step;
+      }
+
+      // Sync far squad members gently around their squad anchor
+      const livingMembers: BotCombatant[] = [];
+      for (let i = 0; i < sq.memberIds.length; i++) {
+        const b = this.bots.find((x) => x.id === sq.memberIds[i]);
+        if (!b || !b.alive) continue;
+        b.x = sq.anchorX + Math.cos(i * 1.6) * 8;
+        b.z = sq.anchorZ + Math.sin(i * 1.6) * 8;
+        livingMembers.push(b);
+      }
+      if (livingMembers.length === 0) {
+        sq.eliminated = true;
+        continue;
+      }
+
+      // Realistic staggered skirmish pacing (average 25-45s between engagements per far squad)
+      sq.nextFarSkirmishSec -= dt;
+      if (sq.nextFarSkirmishSec <= 0) {
+        sq.nextFarSkirmishSec = 24 + Math.random() * 28;
+        // Find another nearby far squad within 180m
+        const rival = this.squads.find(
+          (o) => !o.eliminated && o.squadId !== sq.squadId && o.squadId !== 0 && Math.hypot(o.anchorX - sq.anchorX, o.anchorZ - sq.anchorZ) < 220
+        );
+        if (rival) {
+          const victim = this.bots.find((b) => b.squadId === rival.squadId && b.state === 'alive');
+          const shooter = livingMembers[0];
+          if (victim && shooter) {
+            // Realistic outcome: 45% chance knocked & later revived, 55% chance eliminated
+            if (Math.random() < 0.55) {
+              const wpn = getWeaponById(shooter.weaponId);
+              const hs = Math.random() < 0.14;
+              shooter.kills++;
+              if (hs) shooter.headshots++;
+              shooter.damageDealt += 180;
+              sq.tokens += hs ? 150 : 100;
+              victim.y = physics.sampleHardFloor(victim.x, victim.z);
+              this.eliminateBot(victim, shooter.name, wpn?.name ?? 'Rifle', hs, false);
+              this.checkSquadWipe(rival.squadId, shooter.name, wpn?.name ?? 'Rifle', hs, false);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Trick #2: Dynamically attach our reusable pool of 48 3D Bot Rigs ONLY to the closest
+   * alive/dying bots within 180m (always prioritizing your 3 teammates!).
+   */
+  private syncRigPool(playerPos: { x: number; y: number; z: number }): void {
+    const candidates: Array<{ bot: BotCombatant; distSq: number }> = [];
+    for (let i = 0; i < this.bots.length; i++) {
+      const b = this.bots[i];
+      if (!b.alive && b.dyingTimer <= 0) {
+        b.mesh = null;
+        continue;
+      }
+      const dx = b.x - playerPos.x;
+      const dz = b.z - playerPos.z;
+      const dSq = dx * dx + dz * dz;
+      if (b.isTeammate || dSq <= 180 * 180) {
+        candidates.push({ bot: b, distSq: b.isTeammate ? dSq * 0.01 : dSq });
+      } else {
+        b.mesh = null;
+      }
+    }
+
+    candidates.sort((a, b) => a.distSq - b.distSq);
+    const activeSet = candidates.slice(0, this.rigPool.length);
+
+    // Clear old assignments
+    for (const b of this.bots) b.mesh = null;
+    for (const r of this.rigPool) {
+      r.assignedBotId = null;
+      r.group.visible = false;
+    }
+
+    this.pooledRigsActive = activeSet.length;
+    for (let i = 0; i < activeSet.length; i++) {
+      const { bot } = activeSet[i];
+      const rig = this.rigPool[i];
+      rig.assignedBotId = bot.id;
+      const mat = bot.isTeammate
+        ? this.allyMat
+        : bot.tier === 'advanced'
+        ? this.advMat
+        : bot.tier === 'normal_advanced'
+        ? this.normMat
+        : this.noobMat;
+      rig.bodyMesh.material = mat;
+      rig.legsMesh.material = mat;
+      rig.group.visible = true;
+      rig.group.position.set(bot.x, bot.state === 'knocked' ? bot.y - 0.45 : bot.y, bot.z);
+      rig.group.rotation.y = bot.yaw + Math.PI;
+      rig.group.rotation.x = bot.state === 'knocked' ? Math.PI * 0.35 : 0;
+      rig.group.rotation.z = 0;
+      bot.mesh = rig.group;
+    }
+  }
+
+  private findNearestShop(x: number, z: number): MapShop | null {
+    let best: MapShop | null = null;
+    let bestD = Infinity;
+    for (const s of this.shops) {
+      const d = Math.hypot(s.x - x, s.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = s;
+      }
+    }
+    return best;
   }
 
   private pushKillFeed(text: string, headshot: boolean): void {
@@ -907,12 +1717,12 @@ export class BattleRoyaleMatchSystem {
 
   private checkVictory(): void {
     if (this.phase !== 'active') return;
-    const aliveBots = this.bots.filter((b) => b.alive).length;
-    if (aliveBots === 0 && this.playerHp > 0) {
+    const aliveEnemyBots = this.bots.filter((b) => !b.isTeammate && b.alive).length;
+    if (aliveEnemyBots === 0 && this.playerState !== 'dead') {
       this.phase = 'victory';
       this.eliminationSummary = {
         rank: 1,
-        totalPlayers: this.bots.length + 1,
+        totalPlayers: TOTAL_PLAYERS,
         killerName: '',
         killerWeapon: '',
         distanceMeters: 0,
@@ -926,16 +1736,61 @@ export class BattleRoyaleMatchSystem {
 
   public getHUDState(): MatchHUDState {
     const aliveBots = this.bots.filter((b) => b.alive).length;
-    const playerAlive = this.phase !== 'eliminated' && this.playerHp > 0 ? 1 : 0;
+    const playerAlive = this.phase !== 'eliminated' && this.playerState !== 'dead' ? 1 : 0;
+    const aliveSquadsCount = this.squads.filter((s) => !s.eliminated).length;
+
+    const teammates: TeammateHUDInfo[] = this.bots
+      .filter((b) => b.isTeammate)
+      .map((b) => ({
+        id: b.id,
+        name: b.name,
+        state: b.state,
+        hp: Math.round(b.hp),
+        maxHp: b.maxHp,
+        bleedoutSec: Math.ceil(b.bleedoutSec),
+        distanceMeters: Math.round(Math.hypot(b.x - this.lastPlayerX, b.z - this.lastPlayerZ))
+      }));
+
+    let nearbyShop: { id: string; name: string } | null = null;
+    for (const s of this.shops) {
+      if (Math.hypot(s.x - this.lastPlayerX, s.z - this.lastPlayerZ) < 6.5) {
+        nearbyShop = { id: s.id, name: s.name };
+        break;
+      }
+    }
+
+    let nearbyLaunchPad: { id: string; name: string } | null = null;
+    for (const p of this.launchPads) {
+      if (p.cooldownSec <= 0 && Math.hypot(p.x - this.lastPlayerX, p.z - this.lastPlayerZ) < 5.5) {
+        nearbyLaunchPad = { id: p.id, name: p.name };
+        break;
+      }
+    }
+
+    const revivable = this.bots.find(
+      (b) => b.isTeammate && b.state === 'knocked' && Math.hypot(b.x - this.lastPlayerX, b.z - this.lastPlayerZ) < 4.5
+    );
+    const nearbyCrateCount = this.deathCrates.filter(
+      (c) => !c.looted && Math.hypot(c.x - this.lastPlayerX, c.z - this.lastPlayerZ) < 4.0
+    ).length;
+
+    const revTarget = this.revivingTeammateId ? this.bots.find((b) => b.id === this.revivingTeammateId) : null;
+
     return {
       phase: this.phase,
       aliveCount: this.phase === 'free_roam' ? 1 : aliveBots + playerAlive,
-      totalPlayers: this.phase === 'free_roam' ? 1 : this.bots.length + 1,
+      aliveSquadsCount: this.phase === 'free_roam' ? 1 : Math.max(1, aliveSquadsCount),
+      totalPlayers: this.phase === 'free_roam' ? 1 : TOTAL_PLAYERS,
       playerKills: this.playerKills,
       playerHeadshots: this.playerHeadshots,
       playerDamage: this.playerDamage,
-      playerHp: this.playerHp,
+      playerHp: Math.round(this.playerHp),
       playerMaxHp: MATCH_MAX_HP,
+      playerArmor: Math.round(this.playerArmor),
+      playerMaxArmor: 100,
+      playerState: this.playerState,
+      playerBleedoutSec: Math.ceil(this.playerBleedoutSec),
+      playerTokens: this.playerTokens,
       playerGlooWalls: this.playerGlooWalls,
       playerGlooMax: MAX_GLOO_WALLS,
       glooRegenRemainingSec: this.playerGlooWalls < MAX_GLOO_WALLS ? Math.ceil(GLOO_REGEN_INTERVAL_SEC - this.glooRegenTimerSec) : 0,
@@ -953,6 +1808,14 @@ export class BattleRoyaleMatchSystem {
       inhalersLeft: this.inhalersLeft,
       medkitsLeft: this.medkitsLeft,
       playerKillStreak: this.playerKillStreak,
+      teammates,
+      revivingTeammateName: revTarget?.name ?? null,
+      reviveProgress01: Math.min(1, this.playerReviveProgressSec / REVIVE_DURATION_SEC),
+      nearbyShop,
+      nearbyLaunchPad,
+      nearbyRevivableName: revivable?.name ?? null,
+      nearbyCrateCount,
+      pooledRigsActive: this.pooledRigsActive,
       eliminationSummary: this.eliminationSummary,
       killFeed: [...this.killFeed]
     };
@@ -962,25 +1825,25 @@ export class BattleRoyaleMatchSystem {
     const rows: Omit<LeaderboardEntry, 'rank'>[] = [
       {
         id: 'player',
-        name: 'YOU (Player)',
+        name: 'YOU (Squad 1)',
         isPlayer: true,
         tierLabel: 'PLAYER',
-        alive: this.phase !== 'eliminated' && this.playerHp > 0,
+        alive: this.phase !== 'eliminated' && this.playerState !== 'dead',
         kills: this.playerKills,
         headshots: this.playerHeadshots,
         damageDealt: this.playerDamage,
-        hp: this.playerHp
+        hp: Math.round(this.playerHp)
       },
       ...this.bots.map((b) => ({
         id: b.id,
         name: b.name,
         isPlayer: false,
-        tierLabel: b.tier === 'advanced' ? 'ADV' : b.tier === 'normal_advanced' ? 'NORM-ADV' : 'NOOB',
+        tierLabel: b.isTeammate ? 'ALLY' : b.tier === 'advanced' ? 'ADV' : b.tier === 'normal_advanced' ? 'NORM-ADV' : 'NOOB',
         alive: b.alive,
         kills: b.kills,
         headshots: b.headshots,
         damageDealt: b.damageDealt,
-        hp: b.hp
+        hp: Math.round(b.hp)
       }))
     ];
 
@@ -1004,7 +1867,7 @@ export class BattleRoyaleMatchSystem {
     this.phase = 'eliminated';
     this.eliminationSummary = {
       rank: aliveBots + 1,
-      totalPlayers: this.bots.length + 1,
+      totalPlayers: TOTAL_PLAYERS,
       killerName,
       killerWeapon,
       distanceMeters,
@@ -1015,56 +1878,33 @@ export class BattleRoyaleMatchSystem {
     };
   }
 
-  private triggerBotEliminationFX(bot: BotCombatant): void {
-    if (!bot.alive) return;
-    bot.alive = false;
-    bot.dyingTimer = 1.5;
-    // Drop a glowing amber loot crate right where the bot fell (capped at 45 active crates for performance)
-    if (this.deathCrates.length >= 45) {
-      const oldest = this.deathCrates.shift();
-      if (oldest) this.group.remove(oldest.mesh);
-    }
-    const crate = new THREE.Mesh(this.crateGeo, this.crateMat);
-    crate.position.set(bot.x, bot.y + 0.24, bot.z);
-    crate.rotation.y = bot.yaw;
-    this.group.add(crate);
-    this.deathCrates.push({ mesh: crate, x: bot.x, y: bot.y, z: bot.z, age: 0 });
-
-    // Quick spark/smoke puff at fall spot
-    if (this.deathPuffs.length < 24) {
-      const puff = new THREE.Mesh(this.deathPuffGeo, this.deathPuffMat);
-      puff.position.set(bot.x, bot.y + 1.1, bot.z);
-      this.group.add(puff);
-      this.deathPuffs.push({ mesh: puff, age: 0, maxAge: 0.45 });
-    }
-  }
-
   private updateDeathFX(dt: number, playerPos: { x: number; y: number; z: number }): void {
-    // 1. Tip dying bots over smoothly for 1.5 seconds before hiding
     for (let i = 0; i < this.bots.length; i++) {
       const b = this.bots[i];
       if (!b.alive && b.dyingTimer > 0) {
         b.dyingTimer = Math.max(0, b.dyingTimer - dt);
-        const progress = Math.min(1, (1.5 - b.dyingTimer) / 0.45);
-        b.mesh.rotation.z = b.deathDir * progress * (Math.PI * 0.48);
-        b.mesh.position.y = b.y + 0.15 * (1 - progress);
-        if (b.dyingTimer <= 0) {
-          b.mesh.visible = false;
-          b.mesh.rotation.z = 0;
+        if (b.mesh) {
+          const progress = Math.min(1, (1.5 - b.dyingTimer) / 0.45);
+          b.mesh.rotation.z = b.deathDir * progress * (Math.PI * 0.48);
+          b.mesh.position.y = b.y + 0.15 * (1 - progress);
+          if (b.dyingTimer <= 0) {
+            b.mesh.visible = false;
+            b.mesh.rotation.z = 0;
+            b.mesh = null;
+          }
         }
       }
     }
 
-    // 2. Pulse & animate glowing loot crates
     for (let i = 0; i < this.deathCrates.length; i++) {
       const c = this.deathCrates[i];
+      if (c.looted) continue;
       c.age += dt;
       c.mesh.rotation.y += dt * 0.9;
       c.mesh.position.y = c.y + 0.26 + Math.sin(c.age * 3.5) * 0.05;
       c.mesh.visible = Math.hypot(c.x - playerPos.x, c.z - playerPos.z) < 220;
     }
 
-    // 3. Expand & fade death smoke/spark puffs
     for (let i = this.deathPuffs.length - 1; i >= 0; i--) {
       const p = this.deathPuffs[i];
       p.age += dt;
@@ -1079,27 +1919,35 @@ export class BattleRoyaleMatchSystem {
     }
   }
 
-  private clearDeathFX(): void {
+  private clearMatchEntities(): void {
+    this.bots.length = 0;
+    this.squads.length = 0;
+    for (const r of this.rigPool) {
+      r.assignedBotId = null;
+      r.group.visible = false;
+    }
+    for (const s of this.shops) this.group.remove(s.mesh);
+    this.shops.length = 0;
+    for (const p of this.launchPads) this.group.remove(p.mesh);
+    this.launchPads.length = 0;
+    for (const t of this.tokenStacks) this.group.remove(t.mesh);
+    this.tokenStacks.length = 0;
     for (const c of this.deathCrates) this.group.remove(c.mesh);
     this.deathCrates.length = 0;
     for (const p of this.deathPuffs) this.group.remove(p.mesh);
     this.deathPuffs.length = 0;
   }
 
-  private clearBots(): void {
-    for (const b of this.bots) {
-      this.group.remove(b.mesh);
-    }
-    this.bots.length = 0;
-  }
-
   public dispose(): void {
-    this.clearBots();
+    this.clearMatchEntities();
+    for (const r of this.rigPool) this.group.remove(r.group);
+    this.rigPool.length = 0;
     this.headGeo.dispose();
     this.torsoGeo.dispose();
     this.legsGeo.dispose();
     this.gunGeo.dispose();
     this.headMat.dispose();
+    this.allyMat.dispose();
     this.advMat.dispose();
     this.normMat.dispose();
     this.noobMat.dispose();
@@ -1110,5 +1958,7 @@ export class BattleRoyaleMatchSystem {
     this.crateMat.dispose();
     this.deathPuffGeo.dispose();
     this.deathPuffMat.dispose();
+    this.tokenGeo.dispose();
+    this.tokenMat.dispose();
   }
 }

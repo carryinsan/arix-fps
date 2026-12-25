@@ -9,7 +9,9 @@ import {
 import {
   BOT_TIER_COUNTS,
   BattleRoyaleMatchSystem,
-  MATCH_MAX_HP
+  MATCH_MAX_HP,
+  TOTAL_PLAYERS,
+  TOTAL_SQUADS
 } from '../combat/BattleRoyaleMatchSystem';
 import { GlooWallSystem } from '../combat/GlooWallSystem';
 import { VeyraHeightmap } from '../world/terrain/Heightmap';
@@ -18,7 +20,7 @@ import { VegetationSystem } from '../world/vegetation/VegetationSystem';
 import { QUALITY_PRESETS } from '../config/world.config';
 import { generateWorldLootSpawns } from '../world/loot/LootSystem';
 
-describe('VEYRA V7.0 — 200P Battle Royale, Advancing Safe Zone, Smart [Q] Heal, Smart Gloo Walls & Opaque Cover', () => {
+describe('VEYRA Core Battle Royale — 400P Squads, Safe Zone, Smart [Q] Heal, Smart Gloo Walls & Opaque Cover', () => {
   it('guarantees strict Headshot > Bodyshot damage across all 40 weapons at all distances and correct default scopes', () => {
     expect(DEFAULT_CATEGORY_SCOPE_ZOOM.Sniper).toBe(8);
     expect(DEFAULT_CATEGORY_SCOPE_ZOOM.DMR).toBe(4);
@@ -36,7 +38,7 @@ describe('VEYRA V7.0 — 200P Battle Royale, Advancing Safe Zone, Smart [Q] Heal
     }
   });
 
-  it('spawns exact 199 offline bots (60 Advanced, 129 Normal-Adv, 10 Noob = 200 total), 200 HP, Drop Plane, Skydiving & Leaderboard', async () => {
+  it('spawns exact 399 offline bots (100 Squads = 400 total), 200 HP, Drop Plane, Skydiving & Leaderboard', async () => {
     const heightmap = new VeyraHeightmap();
     const physics = new PhysicsWorld(heightmap);
     await physics.init();
@@ -45,14 +47,15 @@ describe('VEYRA V7.0 — 200P Battle Royale, Advancing Safe Zone, Smart [Q] Heal
 
     match.startMatch(physics, glooWalls, 1337);
     const bots = match.getBots();
-    expect(bots.length).toBe(199);
+    expect(bots.length).toBe(TOTAL_PLAYERS - 1);
     expect(bots.filter((b) => b.tier === 'advanced').length).toBe(BOT_TIER_COUNTS.advanced);
     expect(bots.filter((b) => b.tier === 'normal_advanced').length).toBe(BOT_TIER_COUNTS.normal_advanced);
     expect(bots.filter((b) => b.tier === 'noob').length).toBe(BOT_TIER_COUNTS.noob);
 
     const hud = match.getHUDState();
-    expect(hud.totalPlayers).toBe(200);
-    expect(hud.aliveCount).toBe(200);
+    expect(hud.totalPlayers).toBe(400);
+    expect(hud.aliveCount).toBe(400);
+    expect(hud.aliveSquadsCount).toBe(TOTAL_SQUADS);
     expect(hud.playerHp).toBe(MATCH_MAX_HP);
     expect(hud.playerMaxHp).toBe(200);
     expect(hud.phase).toBe('plane_drop');
@@ -82,7 +85,7 @@ describe('VEYRA V7.0 — 200P Battle Royale, Advancing Safe Zone, Smart [Q] Heal
     physics.dispose();
   });
 
-  it('applies damage ONLY to bots (zero to objects), blocks shots behind Smart Gloo Walls, and locks Auto-Lock strictly to body', async () => {
+  it('applies damage ONLY to enemy bots (zero to objects), blocks shots behind Smart Gloo Walls, and locks Auto-Lock strictly to body', async () => {
     const heightmap = new VeyraHeightmap();
     const physics = new PhysicsWorld(heightmap);
     await physics.init();
@@ -93,13 +96,18 @@ describe('VEYRA V7.0 — 200P Battle Royale, Advancing Safe Zone, Smart [Q] Heal
     match.startMatch(physics, glooWalls, 2026);
     const floorY = Math.max(physics.sampleHardFloor(0, 0), physics.sampleHardFloor(0, -3.2), physics.sampleHardFloor(0, -14));
 
-    const targetBot = match.getBots()[0];
+    // Move teammates out of the line of fire and place an enemy bot directly in front
+    for (const mate of match.getBots().filter((b) => b.isTeammate)) {
+      mate.x = 120;
+      mate.z = 120;
+    }
+    const targetBot = match.getBots().find((b) => !b.isTeammate)!;
     targetBot.x = 0;
     targetBot.y = floorY;
     targetBot.z = -14;
     targetBot.hp = 200;
 
-    // 1. Auto-Lock targets BODY, NEVER head
+    // 1. Auto-Lock targets ENEMY BODY, NEVER head
     const lock = match.findAutoLockBodyTarget(
       new THREE.Vector3(0, floorY + 1.5, 0),
       new THREE.Vector3(0, 0, -1),
@@ -131,7 +139,7 @@ describe('VEYRA V7.0 — 200P Battle Royale, Advancing Safe Zone, Smart [Q] Heal
     expect(wallImpacts).toBeGreaterThan(0);
     expect(targetBot.hp).toBe(200);
 
-    // 3. Remove Gloo Wall and fire directly at bot BODY vs HEAD -> real damage applied, head > body!
+    // 3. Remove Gloo Wall and fire directly at enemy bot BODY vs HEAD -> real damage applied, head > body!
     glooWalls.clearAll(physics);
     ballistics.update(0.25, physics);
     ballistics.fire(new THREE.Vector3(0, floorY + 0.9, 0), new THREE.Vector3(0, 0, -1), true);
@@ -219,7 +227,7 @@ describe('VEYRA V7.0 — 200P Battle Royale, Advancing Safe Zone, Smart [Q] Heal
     expect(match.getHUDState().playerHp).toBeGreaterThan(hpBeforeInhaler);
 
     // Take more storm damage so we can test Medkit while stopped (+90 HP)
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 20; i++) {
       match.update(1.0, { x: 2400, y: 100, z: 2400 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
     }
     const hpBeforeMedkit = match.getHUDState().playerHp;
@@ -229,7 +237,7 @@ describe('VEYRA V7.0 — 200P Battle Royale, Advancing Safe Zone, Smart [Q] Heal
     expect(match.getHUDState().playerHp).toBeGreaterThan(hpBeforeMedkit);
 
     // Finish 60s total for Gloo Wall +1 regen
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 35; i++) {
       match.update(1.0, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
     }
     expect(match.getHUDState().playerGlooWalls).toBe(4);

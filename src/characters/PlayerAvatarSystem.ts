@@ -114,11 +114,11 @@ export class PlayerAvatarSystem {
 
     // TP muzzle flash star + warm light
     this.tpMuzzleFlash = createMuzzleStarGroup();
-    this.tpMuzzleFlash.position.set(0, 1.48, 0.85);
+    this.tpMuzzleFlash.position.set(0, 1.88, 1.02);
     this.group.add(this.tpMuzzleFlash);
 
     this.tpMuzzleLight = new THREE.PointLight(0xffb74d, 0, 8.5, 2);
-    this.tpMuzzleLight.position.set(0, 1.52, 0.90);
+    this.tpMuzzleLight.position.set(0, 1.92, 1.08);
     this.group.add(this.tpMuzzleLight);
   }
 
@@ -141,7 +141,7 @@ export class PlayerAvatarSystem {
     applyCustomizationToRig(loaded.scene, id, profile.defaultCustomization);
 
     this.activeRig = loaded.scene;
-    this.activeRig.scale.setScalar(1.26);
+    this.activeRig.scale.setScalar(1.58);
     this.group.add(this.activeRig);
     this.animator.bind(this.activeRig, loaded.clips);
 

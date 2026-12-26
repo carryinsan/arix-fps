@@ -3,7 +3,6 @@ import { describe, it, expect, vi } from 'vitest';
 import { QUALITY_PRESETS } from '../config/world.config';
 import { VeyraHeightmap } from '../world/terrain/Heightmap';
 import { WaterSystem } from '../world/water/WaterSystem';
-import { InfrastructureSystem } from '../world/roads/InfrastructureSystem';
 import { VegetationSystem } from '../world/vegetation/VegetationSystem';
 import { VeyraLighting } from '../engine/Lighting';
 
@@ -35,34 +34,6 @@ describe('VEYRA V2.8 Complete World System GPU Teardown & Idempotency', () => {
     for (const spy of geomSpies) expect(spy).toHaveBeenCalledTimes(1);
     for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1);
     expect(water.group.children.length).toBe(0);
-  });
-
-  it('disposes InfrastructureSystem geometries, materials, and colliders cleanly and idempotently', () => {
-    const infra = new InfrastructureSystem(heightmap);
-    const geoms = new Set<THREE.BufferGeometry>();
-    const mats = new Set<THREE.Material>();
-
-    infra.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        geoms.add(obj.geometry);
-        const list = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const m of list) mats.add(m);
-      }
-    });
-
-    expect(geoms.size).toBeGreaterThan(5);
-    expect(mats.size).toBeGreaterThanOrEqual(3);
-
-    const geomSpies = [...geoms].map((g) => vi.spyOn(g, 'dispose'));
-    const matSpies = [...mats].map((m) => vi.spyOn(m, 'dispose'));
-
-    infra.dispose();
-    infra.dispose();
-
-    for (const spy of geomSpies) expect(spy).toHaveBeenCalledTimes(1);
-    for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1);
-    expect(infra.group.children.length).toBe(0);
-    expect(infra.colliders.length).toBe(0);
   });
 
   it('disposes VegetationSystem instanced meshes cleanly and idempotently', () => {

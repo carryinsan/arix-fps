@@ -160,7 +160,7 @@ describe('VEYRA Core Battle Royale — 400P Squads, Safe Zone, Smart [Q] Heal, S
     targetBot.hp = 200;
     targetBot.glooWallsLeft = 0;
     ballistics.update(0.25, physics);
-    ballistics.fire(new THREE.Vector3(0, floorY + 2.08, 0), new THREE.Vector3(0, 0, -1), true);
+    ballistics.fire(new THREE.Vector3(0, floorY + 2.66, 0), new THREE.Vector3(0, 0, -1), true);
     let headDmg = 0;
     for (let i = 0; i < 15; i++) {
       const imps = ballistics.update(0.016, physics, match.getBots(), (id, wId, zone, d) =>
@@ -207,10 +207,9 @@ describe('VEYRA Core Battle Royale — 400P Squads, Safe Zone, Smart [Q] Heal, S
     }
     expect(match.getPhase()).toBe('active');
 
-    // 1. Gloo wall regen 1/min
+    // 1. Unlimited Gloo Walls (always deployable while alive, max 4 active)
     expect(match.consumePlayerGlooWall()).toBe(true);
     expect(match.consumePlayerGlooWall()).toBe(true);
-    expect(match.getHUDState().playerGlooWalls).toBe(3);
 
     // 2. Stand far outside the Safe Zone (x = 2400, z = 2400) -> takes constant storm damage
     const hpBeforeStorm = match.getHUDState().playerHp;
@@ -238,11 +237,7 @@ describe('VEYRA Core Battle Royale — 400P Squads, Safe Zone, Smart [Q] Heal, S
     expect(stoppedHeal.healed).toBeGreaterThan(0);
     expect(match.getHUDState().playerHp).toBeGreaterThan(hpBeforeMedkit);
 
-    // Finish 60s total for Gloo Wall +1 regen
-    for (let i = 0; i < 35; i++) {
-      match.update(1.0, { x: 0, y: 100, z: 0 }, { forward: 0, right: 0, yaw: 0 }, physics, glooWalls);
-    }
-    expect(match.getHUDState().playerGlooWalls).toBe(4);
+
 
     match.dispose();
     glooWalls.dispose();

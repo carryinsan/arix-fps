@@ -4,12 +4,14 @@ import { ENTERABLE_BUILDINGS } from '../world/architecture/BuildingRegistry';
 import { WEAPON_CATALOG, getWeaponById } from '../arsenal/weapons/catalog';
 import { computeRealWeaponDamage } from '../arsenal/weapons/BallisticPhysicsEngine';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
-import type { GlooWallSystem } from './GlooWallSystem';
+import { MAX_ACTIVE_PLAYER_GLOO_WALLS, type GlooWallSystem } from './GlooWallSystem';
 
 export type BotSkillTier = 'advanced' | 'normal_advanced' | 'noob';
 export type CombatantState = 'alive' | 'knocked' | 'dead';
 export type MatchPhase = 'free_roam' | 'plane_drop' | 'skydiving' | 'active' | 'victory' | 'eliminated';
 export type ShopItemId = 'revival_card' | 'gloo_pack' | 'medkit' | 'lv3_vest';
+export type MatchMode = 'solo_1v100' | 'squad_4v400';
+export type BotDifficulty = 'basic' | 'normal' | 'hard';
 
 export interface BotCombatant {
   id: string;
@@ -155,6 +157,8 @@ export interface PlayerEliminationSummary {
 
 export interface MatchHUDState {
   phase: MatchPhase;
+  matchMode: MatchMode;
+  difficulty: BotDifficulty;
   aliveCount: number;
   aliveSquadsCount: number;
   totalPlayers: number;
@@ -198,12 +202,12 @@ export interface MatchHUDState {
 }
 
 export const MATCH_MAX_HP = 200;
-export const MAX_GLOO_WALLS = 5;
+export const MAX_GLOO_WALLS = MAX_ACTIVE_PLAYER_GLOO_WALLS;
 export const GLOO_REGEN_INTERVAL_SEC = 60;
 export const TOTAL_SQUADS = 100;
 export const SQUAD_SIZE = 4;
 export const TOTAL_PLAYERS = TOTAL_SQUADS * SQUAD_SIZE; // Strictly 400 players!
-export const BOT_MESH_POOL_SIZE = 48; // Reusable pool of 48 3D rigs!
+export const BOT_MESH_POOL_SIZE = 64; // Reusable pool of 48 3D rigs!
 export const KNOCKED_BLEEDOUT_SEC = 60;
 export const REVIVE_DURATION_SEC = 5.0;
 export const SAFE_ZONE_ADVANCE_SEC = 60; // 1 minute advancing
@@ -254,6 +258,8 @@ interface PooledBotRig {
   group: THREE.Group;
   bodyMesh: THREE.Mesh;
   legsMesh: THREE.Mesh;
+  visorMesh: THREE.Mesh;
+  beaconMesh: THREE.Mesh;
   muzzleFlashMesh: THREE.Mesh;
   assignedBotId: string | null;
 }
@@ -290,6 +296,10 @@ export class BattleRoyaleMatchSystem {
   private readonly rigPool: PooledBotRig[] = [];
 
   private phase: MatchPhase = 'free_roam';
+  private matchMode: MatchMode = 'squad_4v400';
+  private difficulty: BotDifficulty = 'normal';
+  private activeTotalPlayers = TOTAL_PLAYERS;
+  private activePlayerGlooCount = 0;
   private playerState: CombatantState = 'alive';
   private playerHp = MATCH_MAX_HP;
   private playerArmor = 0;
@@ -299,7 +309,6 @@ export class BattleRoyaleMatchSystem {
   private playerHeadshots = 0;
   private playerDamage = 0;
   private playerGlooWalls = MAX_GLOO_WALLS;
-  private glooRegenTimerSec = 0;
   private elapsedMatchSec = 0;
   private playerKillStreak = 0;
   private lastPlayerKillSec = -99;
@@ -347,16 +356,20 @@ export class BattleRoyaleMatchSystem {
   private lastPlayerX = 0;
   private lastPlayerZ = 0;
 
-  // Shared geometries & materials
-  private readonly headGeo = new THREE.SphereGeometry(0.28, 10, 10);
-  private readonly torsoGeo = new THREE.BoxGeometry(0.74, 1.12, 0.44);
-  private readonly legsGeo = new THREE.BoxGeometry(0.58, 0.88, 0.36);
-  private readonly gunGeo = new THREE.BoxGeometry(0.10, 0.12, 0.68);
-  private readonly headMat = new THREE.MeshStandardMaterial({ color: 0xe0b494, roughness: 0.65 });
-  private readonly allyMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.25, roughness: 0.45 });
-  private readonly advMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.55 });
-  private readonly normMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.6 });
-  private readonly noobMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.7 });
+  // Shared geometries & materials (V9.3.0: Bigger 1.32x hero-scale characters + far-distance identification beacons)
+  private readonly headGeo = new THREE.SphereGeometry(0.38, 10, 10);
+  private readonly torsoGeo = new THREE.BoxGeometry(1.02, 1.38, 0.58);
+  private readonly legsGeo = new THREE.BoxGeometry(0.76, 1.12, 0.48);
+  private readonly gunGeo = new THREE.BoxGeometry(0.13, 0.16, 0.88);
+  private readonly visorGeo = new THREE.BoxGeometry(0.62, 0.18, 0.42);
+  private readonly beaconGeo = new THREE.OctahedronGeometry(0.42, 0);
+  private readonly headMat = new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.58 });
+  private readonly allyMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.42, roughness: 0.42 });
+  private readonly advMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0x7f1d1d, emissiveIntensity: 0.28, roughness: 0.48 });
+  private readonly normMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, emissive: 0x1e3a8a, emissiveIntensity: 0.25, roughness: 0.52 });
+  private readonly noobMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, emissive: 0x14532d, emissiveIntensity: 0.22, roughness: 0.58 });
+  private readonly enemyBeaconMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+  private readonly allyBeaconMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
   private readonly gunMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.7 });
   private readonly crateGeo = new THREE.BoxGeometry(0.72, 0.46, 0.56);
   private readonly crateMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.55, roughness: 0.35, metalness: 0.45 });
@@ -396,29 +409,37 @@ export class BattleRoyaleMatchSystem {
     for (let i = 0; i < BOT_MESH_POOL_SIZE; i++) {
       const grp = new THREE.Group();
       const legsMesh = new THREE.Mesh(this.legsGeo, this.normMat);
-      legsMesh.position.set(0, 0.44, 0);
+      legsMesh.position.set(0, 0.56, 0);
       grp.add(legsMesh);
 
       const bodyMesh = new THREE.Mesh(this.torsoGeo, this.normMat);
-      bodyMesh.position.set(0, 1.32, 0);
+      bodyMesh.position.set(0, 1.62, 0);
       grp.add(bodyMesh);
 
       const headMesh = new THREE.Mesh(this.headGeo, this.headMat);
-      headMesh.position.set(0, 2.08, 0);
+      headMesh.position.set(0, 2.66, 0);
       grp.add(headMesh);
 
+      const visorMesh = new THREE.Mesh(this.visorGeo, this.enemyBeaconMat);
+      visorMesh.position.set(0, 2.70, 0.22);
+      grp.add(visorMesh);
+
+      const beaconMesh = new THREE.Mesh(this.beaconGeo, this.enemyBeaconMat);
+      beaconMesh.position.set(0, 3.45, 0);
+      grp.add(beaconMesh);
+
       const gun = new THREE.Mesh(this.gunGeo, this.gunMat);
-      gun.position.set(0.32, 1.30, 0.40);
+      gun.position.set(0.44, 1.62, 0.52);
       grp.add(gun);
 
       const muzzleFlashMesh = new THREE.Mesh(this.botMuzzleGeo, this.botMuzzleMat);
-      muzzleFlashMesh.position.set(0.32, 1.32, 0.82);
+      muzzleFlashMesh.position.set(0.44, 1.64, 1.04);
       muzzleFlashMesh.visible = false;
       grp.add(muzzleFlashMesh);
 
       grp.visible = false;
       this.group.add(grp);
-      this.rigPool.push({ group: grp, bodyMesh, legsMesh, muzzleFlashMesh, assignedBotId: null });
+      this.rigPool.push({ group: grp, bodyMesh, legsMesh, visorMesh, beaconMesh, muzzleFlashMesh, assignedBotId: null });
     }
     for (let i = 0; i < 6; i++) {
       const light = new THREE.PointLight(0xff9f1c, 0, 12, 2);
@@ -456,6 +477,22 @@ export class BattleRoyaleMatchSystem {
 
   public getPhase(): MatchPhase {
     return this.phase;
+  }
+
+  public setMatchMode(mode: MatchMode): void {
+    this.matchMode = mode;
+  }
+
+  public getMatchMode(): MatchMode {
+    return this.matchMode;
+  }
+
+  public setDifficulty(diff: BotDifficulty): void {
+    this.difficulty = diff;
+  }
+
+  public getDifficulty(): BotDifficulty {
+    return this.difficulty;
   }
 
   public getBots(): readonly BotCombatant[] {
@@ -538,8 +575,7 @@ export class BattleRoyaleMatchSystem {
   }
 
   public consumePlayerGlooWall(): boolean {
-    if (this.playerState === 'knocked' || this.playerGlooWalls <= 0) return false;
-    this.playerGlooWalls--;
+    if (this.playerState !== 'alive') return false;
     return true;
   }
 
@@ -556,7 +592,19 @@ export class BattleRoyaleMatchSystem {
    * - Squads 1..99 = 99 Enemy Squads spread smartly (~70 at 20 POIs, ~30 across outer roads/houses)
    * - Spawns 12 Glowing Map Shops, 16 Launch Pads at major POIs, and 60 Ground Token Stacks (+100 each)
    */
-  public startMatch(physics: PhysicsWorld, glooWalls: GlooWallSystem, seed = Date.now()): void {
+  public startMatch(
+    physics: PhysicsWorld,
+    glooWalls: GlooWallSystem,
+    seed = Date.now(),
+    mode: MatchMode = this.matchMode,
+    difficulty: BotDifficulty = this.difficulty
+  ): void {
+    this.matchMode = mode;
+    this.difficulty = difficulty;
+    const isSolo = mode === 'solo_1v100';
+    const squadSize = isSolo ? 1 : SQUAD_SIZE;
+    this.activeTotalPlayers = TOTAL_SQUADS * squadSize;
+    this.activePlayerGlooCount = 0;
     this.clearMatchEntities();
     glooWalls.clearAll(physics);
 
@@ -570,7 +618,6 @@ export class BattleRoyaleMatchSystem {
     this.playerHeadshots = 0;
     this.playerDamage = 0;
     this.playerGlooWalls = MAX_GLOO_WALLS;
-    this.glooRegenTimerSec = 0;
     this.elapsedMatchSec = 0;
     this.playerKillStreak = 0;
     this.lastPlayerKillSec = -99;
@@ -612,11 +659,17 @@ export class BattleRoyaleMatchSystem {
     const combatWeapons = WEAPON_CATALOG.filter((w) => w.category !== 'Special');
     let botCounter = 0;
 
-    // Tier pool for the 399 bots: 120 Advanced, 259 Normal-Adv, 20 Noob
+    // Tier pool scaled by MatchMode (99 bots in 1v100, 399 bots in 4v400) & Difficulty (Basic / Normal / Hard)
+    const totalBotsToSpawn = this.activeTotalPlayers - 1;
+    const advShare = difficulty === 'hard' ? 0.85 : difficulty === 'normal' ? 0.30 : 0.05;
+    const normShare = difficulty === 'hard' ? 0.15 : difficulty === 'normal' ? 0.65 : 0.35;
+    const advCount = Math.round(totalBotsToSpawn * advShare);
+    const normCount = Math.round(totalBotsToSpawn * normShare);
+    const noobCount = Math.max(0, totalBotsToSpawn - advCount - normCount);
     const tierPool: BotSkillTier[] = [
-      ...Array<BotSkillTier>(BOT_TIER_COUNTS.advanced).fill('advanced'),
-      ...Array<BotSkillTier>(BOT_TIER_COUNTS.normal_advanced).fill('normal_advanced'),
-      ...Array<BotSkillTier>(BOT_TIER_COUNTS.noob).fill('noob')
+      ...Array<BotSkillTier>(advCount).fill('advanced'),
+      ...Array<BotSkillTier>(normCount).fill('normal_advanced'),
+      ...Array<BotSkillTier>(noobCount).fill('noob')
     ];
 
     for (let s = 0; s < TOTAL_SQUADS; s++) {
@@ -646,7 +699,7 @@ export class BattleRoyaleMatchSystem {
       anchorZ = Math.max(-2200, Math.min(2200, anchorZ));
 
       const memberIds: string[] = s === 0 ? ['player'] : [];
-      const botsInSquad = s === 0 ? SQUAD_SIZE - 1 : SQUAD_SIZE;
+      const botsInSquad = s === 0 ? squadSize - 1 : squadSize;
 
       for (let m = 0; m < botsInSquad; m++) {
         const tier: BotSkillTier = s === 0 ? 'advanced' : (tierPool[botCounter] ?? 'normal_advanced');
@@ -1173,16 +1226,9 @@ export class BattleRoyaleMatchSystem {
     glooWalls: GlooWallSystem,
     isHoldingInteract = false
   ): { landedPos?: THREE.Vector3 } {
-    // Smart Gloo Wall auto-regeneration: +1 every 60s when below max (5)
-    if (this.playerGlooWalls < MAX_GLOO_WALLS) {
-      this.glooRegenTimerSec += dt;
-      if (this.glooRegenTimerSec >= GLOO_REGEN_INTERVAL_SEC) {
-        this.glooRegenTimerSec -= GLOO_REGEN_INTERVAL_SEC;
-        this.playerGlooWalls = Math.min(MAX_GLOO_WALLS, this.playerGlooWalls + 1);
-      }
-    } else {
-      this.glooRegenTimerSec = 0;
-    }
+    // V9.3.0: Unlimited Gloo Walls with max 4 active on map (FIFO)
+    this.activePlayerGlooCount = glooWalls.getActiveCountForOwner('player');
+    this.playerGlooWalls = this.activePlayerGlooCount;
 
     this.lastPlayerX = playerPos.x;
     this.lastPlayerZ = playerPos.z;
@@ -1663,9 +1709,14 @@ export class BattleRoyaleMatchSystem {
               bot.fireCooldownSec = isPro ? 0.13 : 0.16;
             }
 
-            // V9.2.0: If a Gloo Wall intercepts the shot, trigger shield flash/cracks/sparks + thud + tracer, ZERO damage!
+            const diffAccMult = this.difficulty === 'hard' ? 1.32 : this.difficulty === 'basic' ? 0.55 : 1.0;
+            const diffCdMult = this.difficulty === 'hard' ? 0.80 : this.difficulty === 'basic' ? 1.35 : 1.0;
+            bot.fireCooldownSec *= diffCdMult;
+
+            // V9.3.0: If a Gloo Wall intercepts the shot, deduct real weapon damage from the wall (shatters at 0 HP!) with ZERO player damage!
             if (glooHit) {
-              glooWalls.triggerWallImpact(glooHit.wall, glooHit.point);
+              const wallDmg = computeRealWeaponDamage(wpn, 'body', safeDist);
+              glooWalls.triggerWallImpact(glooHit.wall, glooHit.point, wallDmg, physics);
               if (nearestEnemy.kind === 'player' || isCloseTier) {
                 this.onGlooWallBlockedShot?.();
               }
@@ -1673,8 +1724,8 @@ export class BattleRoyaleMatchSystem {
                 this.triggerBotMuzzleAndTracer(bot, from, glooHit.point);
               }
             } else if (!blocked) {
-              const baseAcc = isPro ? 0.58 : bot.tier === 'normal_advanced' ? 0.46 : 0.24;
-              const hitChance = baseAcc * Math.max(0.32, 1 - safeDist / 215);
+              const baseAcc = (isPro ? 0.58 : bot.tier === 'normal_advanced' ? 0.46 : 0.24) * diffAccMult;
+              const hitChance = Math.min(0.86, baseAcc * Math.max(0.32, 1 - safeDist / 215));
               const didHit = Math.random() < hitChance;
 
               // V9.2.0: Visible muzzle flash + glowing orange/yellow bullet tracer for nearby bots
@@ -1914,7 +1965,7 @@ export class BattleRoyaleMatchSystem {
       const dx = b.x - playerPos.x;
       const dz = b.z - playerPos.z;
       const dSq = dx * dx + dz * dz;
-      if (b.isTeammate || dSq <= 180 * 180) {
+      if (b.isTeammate || dSq <= 380 * 380) {
         candidates.push({ bot: b, distSq: b.isTeammate ? dSq * 0.01 : dSq });
       } else {
         b.mesh = null;
@@ -1944,11 +1995,19 @@ export class BattleRoyaleMatchSystem {
         ? this.normMat
         : this.noobMat;
       const activeMat = bot.hitFlashTimer > 0 ? this.hitFlashMat : mat;
+      const beaconMat = bot.isTeammate ? this.allyBeaconMat : this.enemyBeaconMat;
+      const distMeters = Math.sqrt(Math.max(1, (bot.x - playerPos.x) ** 2 + (bot.z - playerPos.z) ** 2));
+      const beaconScale = Math.max(0.85, Math.min(3.4, distMeters / 55));
       rig.bodyMesh.material = activeMat;
       rig.legsMesh.material = activeMat;
+      rig.visorMesh.material = beaconMat;
+      rig.beaconMesh.material = beaconMat;
+      rig.beaconMesh.scale.setScalar(beaconScale);
+      rig.beaconMesh.position.y = 3.35 + beaconScale * 0.22;
+      rig.beaconMesh.rotation.y += 0.08;
       rig.muzzleFlashMesh.visible = bot.muzzleFlashTimer > 0;
       rig.group.visible = true;
-      rig.group.position.set(bot.x, bot.state === 'knocked' ? bot.y - 0.55 : bot.y + bot.jumpOffsetY, bot.z);
+      rig.group.position.set(bot.x, bot.state === 'knocked' ? bot.y - 0.65 : bot.y + bot.jumpOffsetY, bot.z);
       rig.group.rotation.y = bot.yaw + Math.PI;
       rig.group.rotation.x = bot.state === 'knocked' ? 0.72 : (bot.flinchTimer > 0 ? -(bot.flinchTimer / 0.12) * 0.30 : 0);
       rig.group.rotation.z = 0;
@@ -1982,7 +2041,7 @@ export class BattleRoyaleMatchSystem {
       this.phase = 'victory';
       this.eliminationSummary = {
         rank: 1,
-        totalPlayers: TOTAL_PLAYERS,
+        totalPlayers: this.activeTotalPlayers,
         killerName: '',
         killerWeapon: '',
         distanceMeters: 0,
@@ -2038,9 +2097,11 @@ export class BattleRoyaleMatchSystem {
 
     return {
       phase: this.phase,
+      matchMode: this.matchMode,
+      difficulty: this.difficulty,
       aliveCount: this.phase === 'free_roam' ? 1 : aliveBots + playerAlive,
       aliveSquadsCount: this.phase === 'free_roam' ? 1 : Math.max(1, aliveSquadsCount),
-      totalPlayers: this.phase === 'free_roam' ? 1 : TOTAL_PLAYERS,
+      totalPlayers: this.phase === 'free_roam' ? 1 : this.activeTotalPlayers,
       playerKills: this.playerKills,
       playerHeadshots: this.playerHeadshots,
       playerDamage: this.playerDamage,
@@ -2051,9 +2112,9 @@ export class BattleRoyaleMatchSystem {
       playerState: this.playerState,
       playerBleedoutSec: Math.ceil(this.playerBleedoutSec),
       playerTokens: this.playerTokens,
-      playerGlooWalls: this.playerGlooWalls,
-      playerGlooMax: MAX_GLOO_WALLS,
-      glooRegenRemainingSec: this.playerGlooWalls < MAX_GLOO_WALLS ? Math.ceil(GLOO_REGEN_INTERVAL_SEC - this.glooRegenTimerSec) : 0,
+      playerGlooWalls: this.activePlayerGlooCount,
+      playerGlooMax: MAX_ACTIVE_PLAYER_GLOO_WALLS,
+      glooRegenRemainingSec: 0,
       planeProgress: this.planeProgress,
       altitudeMeters: Math.max(0, Math.round(this.skydivePos.y)),
       parachuteOpen: this.parachuteOpen,
@@ -2129,7 +2190,7 @@ export class BattleRoyaleMatchSystem {
     this.phase = 'eliminated';
     this.eliminationSummary = {
       rank: aliveBots + 1,
-      totalPlayers: TOTAL_PLAYERS,
+      totalPlayers: this.activeTotalPlayers,
       killerName,
       killerWeapon,
       distanceMeters,
@@ -2290,6 +2351,10 @@ export class BattleRoyaleMatchSystem {
     this.normMat.dispose();
     this.noobMat.dispose();
     this.gunMat.dispose();
+    this.visorGeo.dispose();
+    this.beaconGeo.dispose();
+    this.enemyBeaconMat.dispose();
+    this.allyBeaconMat.dispose();
     this.safeZoneWallMesh.geometry.dispose();
     (this.safeZoneWallMesh.material as THREE.Material).dispose();
     this.crateGeo.dispose();

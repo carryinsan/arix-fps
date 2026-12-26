@@ -512,7 +512,7 @@ export class BallisticPhysicsEngine {
           const maxStepSq = (stepDist + 2.5) * (stepDist + 2.5);
           if (dx * dx + dz * dz > maxStepSq) continue;
 
-          const headBox: ColliderBox = { cx: bot.x, cy: bot.y + 2.08, cz: bot.z, hx: 0.34, hy: 0.30, hz: 0.34 };
+          const headBox: ColliderBox = { cx: bot.x, cy: bot.y + 2.66, cz: bot.z, hx: 0.44, hy: 0.38, hz: 0.44 };
           const tHead = segmentIntersectsAABB(pr.prevPos, pr.pos, headBox);
           if (tHead !== null && tHead < bestBotT) {
             bestBotT = tHead;
@@ -520,7 +520,7 @@ export class BallisticPhysicsEngine {
             hitZone = 'head';
           }
 
-          const bodyBox: ColliderBox = { cx: bot.x, cy: bot.y + 0.98, cz: bot.z, hx: 0.48, hy: 0.80, hz: 0.44 };
+          const bodyBox: ColliderBox = { cx: bot.x, cy: bot.y + 1.24, cz: bot.z, hx: 0.62, hy: 1.02, hz: 0.56 };
           const tBody = segmentIntersectsAABB(pr.prevPos, pr.pos, bodyBox);
           if (tBody !== null && tBody < bestBotT) {
             bestBotT = tBody;
@@ -571,7 +571,9 @@ export class BallisticPhysicsEngine {
       if (obstacleSurface !== null) {
         hitPos.lerpVectors(pr.prevPos, pr.pos, Math.min(1, bestObstacleT));
         if (obstacleSurface === 'gloo_wall' && hitGloo && glooWalls) {
-          glooWalls.triggerWallImpact(hitGloo.wall, hitGloo.point);
+          const wpnGloo = getWeaponById(pr.weaponId);
+          const wallDmg = wpnGloo ? computeRealWeaponDamage(wpnGloo, 'body', pr.distanceTraveled) : 32;
+          glooWalls.triggerWallImpact(hitGloo.wall, hitGloo.point, wallDmg, physics);
         }
         const ev: ProjectileImpactEvent = {
           weaponId: pr.weaponId,

@@ -1,6 +1,4 @@
 import {
-  HIGHWAY_LOOPS,
-  RAILWAY_PATH,
   REGIONS,
   RIVER_PATH,
   WORLD_CONFIG,
@@ -301,33 +299,6 @@ export class WorldOverview {
       else ctx.lineTo(s.sx, s.sy);
     });
     ctx.stroke();
-
-    // Highways
-    ctx.strokeStyle = 'rgba(245, 236, 210, 0.72)';
-    ctx.lineWidth = Math.max(1.4, 2.0 * this.zoom);
-    for (const loop of HIGHWAY_LOOPS) {
-      ctx.beginPath();
-      loop.forEach((pt, i) => {
-        const s = this.worldToScreen(pt.x, pt.z);
-        if (i === 0) ctx.moveTo(s.sx, s.sy);
-        else ctx.lineTo(s.sx, s.sy);
-      });
-      ctx.stroke();
-    }
-
-    // Railway
-    ctx.save();
-    ctx.strokeStyle = 'rgba(24, 30, 38, 0.9)';
-    ctx.lineWidth = Math.max(1.5, 2.1 * this.zoom);
-    ctx.setLineDash([6, 4]);
-    ctx.beginPath();
-    RAILWAY_PATH.forEach((pt, i) => {
-      const s = this.worldToScreen(pt.x, pt.z);
-      if (i === 0) ctx.moveTo(s.sx, s.sy);
-      else ctx.lineTo(s.sx, s.sy);
-    });
-    ctx.stroke();
-    ctx.restore();
 
     // Region watermarks
     const regionLabels: { id: RegionId; x: number; z: number }[] = [

@@ -1,5 +1,12 @@
 # VEYRA V9.2.1 — Physical Gunfight & Gloo Shield Edition
 
+## V9.3.0 — Natural-Ground POIs, Unlimited Destructible Gloo (Max 4 FIFO), 1v100 / 4v400 Modes, Difficulty Tiers & Bigger Far-Visible Characters
+- **Roads & Rail Tracks Removed**: Removed all highway meshes, railway tracks, road height samplers, and map road/rail overlays for a clean natural island landscape.
+- **All 20 POIs On Normal Ground (`Heightmap.ts`)**: Replaced low hardcoded POI elevation pits with precomputed natural ground-level plateaus (`innerR = flattenRadius * 1.12`) so every single POI and building sits cleanly ON normal ground.
+- **Unlimited Smart Gloo Walls (Max 4 Active FIFO + Destructible)**: Tap `F` anytime with unlimited supply; placing a 5th Gloo Wall automatically removes your oldest 1st wall. Every Gloo Wall has 450 HP and cracks/shatters into ice shards under sustained gunfire (player or bot bullets).
+- **Separate `1 v 100` Solo & `4 v 400` Squads Modes + `Basic` / `Normal` / `Hard` Difficulty**: Select your mode and bot difficulty directly in the 3D Lobby before launching.
+- **Bigger Hero-Scale Characters + Far-Distance Identification**: Scaled both your character (`1.58×`) and all bots (`1.32×` with bigger head hitbox `2.66 m`) larger, extended bot render range to `380 m` (64-rig pool), and added high-contrast visors plus distance-scaled overhead diamond beacons (red for enemies, green for teammates).
+
 ## V9.2.1 — Ground-Lock & Heightfield Fix
 - **Column-Major Rapier Heightfield (`src/physics/PhysicsWorld.ts`)**: Fixed heightfield indexing from row-major `heights[iz * (segs + 1) + ix]` to Rapier 3D's required column-major `heights[ix * (segs + 1) + iz]`, eliminating the diagonal terrain-collider mirror that created invisible hills over flat ground and POIs.
 - **Real Supported-Floor Check (`sampleSupportedFloor`)**: Replaced the height-offset `onElevatedStructure` heuristic with an exact check against terrain/roads plus real static building floors and stairs within the player capsule footprint.

@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { ColliderBox } from '../world/buildings/ModularKits';
 
+export const MAX_ACTIVE_PLAYER_GLOO_WALLS = 4;
+export const MAX_ACTIVE_BOT_GLOO_WALLS = 2;
+export const GLOO_WALL_MAX_HP = 450;
+
 export interface DeployedGlooWall {
   id: string;
   ownerId: string;
@@ -9,6 +13,8 @@ export interface DeployedGlooWall {
   y: number;
   z: number;
   yawRad: number;
+  hp: number;
+  maxHp: number;
   colliderKey: string;
   mesh: THREE.Group;
   panelMat: THREE.MeshStandardMaterial;
@@ -25,14 +31,18 @@ interface GlooSpark {
 }
 
 /**
- * Smart Opaque Gloo Wall Tactical Cover System (V9.2.0):
- * - Deploys an instant, 100% opaque, solid tactical Gloo Wall exact in front of the user or bot.
+ * Smart Opaque Gloo Wall Tactical Cover System (V9.3.0):
+ * - Unlimited supply for the player, with a strict FIFO cap of 4 active player walls
+ *   (deploying a 5th immediately removes the oldest 1st wall).
  * - Registers real Rapier 3D ColliderBoxes AND provides exact oriented 3D `hitTestSegment` so
- *   NO bot or player bullet (Close OR Medium LOD!) can EVER shoot through a Gloo Wall!
- * - Visibly flashes icy-white, adds glowing crack marks, and bursts sparks when absorbing gunfire.
+ *   NO bot or player bullet (Close OR Medium LOD!) leaks through an intact Gloo Wall.
+ * - Destructible under sustained gunfire (450 HP): visibly flashes, cracks, darkens as HP drops,
+ *   and shatters into icy shards (removing its collider immediately) when HP reaches 0.
  */
 export class GlooWallSystem {
   public readonly group = new THREE.Group();
+  public onWallBroken?: (wall: DeployedGlooWall) => void;
+
   private readonly walls: DeployedGlooWall[] = [];
   private readonly sparks: GlooSpark[] = [];
   private nextWallId = 1;
@@ -41,10 +51,12 @@ export class GlooWallSystem {
   private readonly wallGeo = new THREE.BoxGeometry(4.0, 2.75, 0.48);
   private readonly trimGeo = new THREE.BoxGeometry(4.1, 0.24, 0.54);
   private readonly wingGeo = new THREE.BoxGeometry(0.75, 2.65, 0.44);
-  private readonly crackGeo = new THREE.BoxGeometry(0.55, 0.05, 0.54);
-  private readonly sparkGeo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
+  private readonly crackGeo = new THREE.BoxGeometry(0.65, 0.06, 0.54);
+  private readonly sparkGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
 
   private readonly baseWallColor = new THREE.Color(0x1e3a5f);
+  private readonly damagedWallColor = new THREE.Color(0x0f2544);
+  private readonly criticalWallColor = new THREE.Color(0x3b1d3a);
   private readonly flashWallColor = new THREE.Color(0xbae6fd);
   private readonly trimMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
@@ -61,6 +73,26 @@ export class GlooWallSystem {
     this.group.name = 'veyra_gloo_wall_group';
   }
 
+  private removeWallInstance(wall: DeployedGlooWall, physics?: PhysicsWorld): void {
+    const idx = this.walls.indexOf(wall);
+    if (idx !== -1) {
+      this.walls.splice(idx, 1);
+    }
+    this.group.remove(wall.mesh);
+    wall.panelMat.dispose();
+    if (physics) {
+      physics.removeDistrictColliders(wall.colliderKey);
+    }
+  }
+
+  public getActiveCountForOwner(ownerId: string): number {
+    let count = 0;
+    for (let i = 0; i < this.walls.length; i++) {
+      if (this.walls[i].ownerId === ownerId) count++;
+    }
+    return count;
+  }
+
   public deploySmartWall(
     ownerId: string,
     originX: number,
@@ -69,13 +101,20 @@ export class GlooWallSystem {
     physics: PhysicsWorld,
     distanceAhead = 3.2
   ): DeployedGlooWall {
+    // V9.3.0 FIFO Per-Owner Cap: Player max 4 active (5th removes 1st), bots max 2 active
+    const ownerCap = ownerId === 'player' ? MAX_ACTIVE_PLAYER_GLOO_WALLS : MAX_ACTIVE_BOT_GLOO_WALLS;
+    while (this.getActiveCountForOwner(ownerId) >= ownerCap) {
+      const oldestOwned = this.walls.find((w) => w.ownerId === ownerId);
+      if (!oldestOwned) break;
+      this.removeWallInstance(oldestOwned, physics);
+    }
+
     const fwdX = -Math.sin(yawRad);
     const fwdZ = -Math.cos(yawRad);
     const wx = originX + fwdX * distanceAhead;
     const wz = originZ + fwdZ * distanceAhead;
     const originFloorY = physics.sampleHardFloor(originX, originZ);
     const wallFloorY = physics.sampleHardFloor(wx, wz);
-    // Anchor base cleanly while spanning full height across slopes so neither uphill nor downhill shots leak!
     const lowY = Math.min(originFloorY, wallFloorY);
     const highY = Math.max(originFloorY, wallFloorY);
     const floorY = wallFloorY;
@@ -143,6 +182,8 @@ export class GlooWallSystem {
       y: floorY,
       z: wz,
       yawRad,
+      hp: GLOO_WALL_MAX_HP,
+      maxHp: GLOO_WALL_MAX_HP,
       colliderKey,
       mesh,
       panelMat,
@@ -152,12 +193,11 @@ export class GlooWallSystem {
     };
     this.walls.push(wall);
 
+    // Global cap: evict oldest non-player wall first so player's 4 walls are always preserved
     if (this.walls.length > 48) {
-      const oldest = this.walls.shift();
-      if (oldest) {
-        this.group.remove(oldest.mesh);
-        oldest.panelMat.dispose();
-        physics.removeDistrictColliders(oldest.colliderKey);
+      const oldestBotWall = this.walls.find((w) => w.ownerId !== 'player') ?? this.walls[0];
+      if (oldestBotWall && oldestBotWall !== wall) {
+        this.removeWallInstance(oldestBotWall, physics);
       }
     }
 
@@ -166,7 +206,6 @@ export class GlooWallSystem {
 
   /**
    * Exact oriented 3D shield intersection test against ALL deployed Gloo Walls.
-   * Guarantees 100% solid blocking from every angle (Close & Medium LOD bots + player bullets!).
    */
   public hitTestSegment(
     p0: THREE.Vector3,
@@ -175,7 +214,6 @@ export class GlooWallSystem {
     let bestT = Infinity;
     let bestWall: DeployedGlooWall | null = null;
 
-    // Oriented shield half-extents (covers main panel + angled wings + generous vertical coverage)
     const halfW = 2.45;
     const minY = -3.5;
     const maxY = 3.85;
@@ -244,15 +282,54 @@ export class GlooWallSystem {
     return { wall: bestWall, point, t: bestT };
   }
 
-  /** Flashes the Gloo Wall icy-white, adds a visible crack mark, and bursts sparks when absorbing gunfire! */
-  public triggerWallImpact(wall: DeployedGlooWall, worldHitPoint: THREE.Vector3): void {
+  /**
+   * V9.3.0 Destructible Gloo Wall impact:
+   * - Deducts real bullet damage from wall HP (450 HP default -> ~12-15 AR/SMG hits or ~4-5 Sniper hits).
+   * - Flashes icy-white, adds crack decals, and shatters completely (removing mesh + Rapier collider) at 0 HP!
+   */
+  public triggerWallImpact(
+    wall: DeployedGlooWall,
+    worldHitPoint: THREE.Vector3,
+    damage = 32,
+    physics?: PhysicsWorld
+  ): { broken: boolean; remainingHp: number } {
+    wall.hp = Math.max(0, wall.hp - Math.max(1, damage));
+
+    // Wall shattered under sustained gunfire!
+    if (wall.hp <= 0) {
+      const center = new THREE.Vector3(wall.x, wall.y + 1.35, wall.z);
+      for (let i = 0; i < 14; i++) {
+        const m = new THREE.Mesh(this.sparkGeo, this.sparkMat);
+        m.scale.setScalar(1.5 + Math.random() * 1.4);
+        m.position.set(
+          center.x + (Math.random() - 0.5) * 3.4,
+          center.y + (Math.random() - 0.5) * 2.2,
+          center.z + (Math.random() - 0.5) * 1.2
+        );
+        this.group.add(m);
+        this.sparks.push({
+          mesh: m,
+          vel: new THREE.Vector3(
+            (Math.random() - 0.5) * 11,
+            2.5 + Math.random() * 6.5,
+            (Math.random() - 0.5) * 11
+          ),
+          age: 0,
+          maxAge: 0.45 + Math.random() * 0.25
+        });
+      }
+      this.removeWallInstance(wall, physics);
+      this.onWallBroken?.(wall);
+      return { broken: true, remainingHp: 0 };
+    }
+
     wall.flashTimer = 0.14;
     wall.panelMat.color.copy(this.flashWallColor);
     wall.panelMat.emissive.setHex(0x38bdf8);
     wall.panelMat.emissiveIntensity = 0.85;
 
-    // Add up to 8 glowing crack lines per wall
-    if (wall.crackCount < 8) {
+    // Add up to 12 glowing crack lines per wall as damage accumulates
+    if (wall.crackCount < 12) {
       wall.crackCount++;
       const localPt = wall.mesh.worldToLocal(worldHitPoint.clone());
       const crack = new THREE.Mesh(this.crackGeo, this.crackMat);
@@ -281,6 +358,8 @@ export class GlooWallSystem {
         maxAge: 0.24 + Math.random() * 0.14
       });
     }
+
+    return { broken: false, remainingHp: wall.hp };
   }
 
   public getWalls(): readonly DeployedGlooWall[] {
@@ -291,11 +370,17 @@ export class GlooWallSystem {
     this.elapsedSec += dt;
     for (let i = 0; i < this.walls.length; i++) {
       const w = this.walls[i];
+      const hpRatio = w.hp / w.maxHp;
+      const restingColor =
+        hpRatio < 0.32 ? this.criticalWallColor : hpRatio < 0.65 ? this.damagedWallColor : this.baseWallColor;
       if (w.flashTimer > 0) {
         w.flashTimer = Math.max(0, w.flashTimer - dt);
         const t = w.flashTimer / 0.14;
-        w.panelMat.color.lerpColors(this.baseWallColor, this.flashWallColor, t);
+        w.panelMat.color.lerpColors(restingColor, this.flashWallColor, t);
         w.panelMat.emissiveIntensity = t * 0.85;
+      } else {
+        w.panelMat.color.copy(restingColor);
+        w.panelMat.emissiveIntensity = hpRatio < 0.32 ? 0.18 : 0;
       }
     }
     for (let i = this.sparks.length - 1; i >= 0; i--) {

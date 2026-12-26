@@ -17,7 +17,6 @@ import { ChunkStreamer } from '../world/streaming/ChunkStreamer';
 import { WorldContentStreamer } from '../world/streaming/WorldContentStreamer';
 import { RegionSystem, type RegionalContext } from '../world/regions/RegionSystem';
 import { WaterSystem } from '../world/water/WaterSystem';
-import { InfrastructureSystem } from '../world/roads/InfrastructureSystem';
 import { VegetationSystem } from '../world/vegetation/VegetationSystem';
 import { WeatherSystem, type WeatherMode } from '../world/atmosphere/WeatherSystem';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
@@ -29,12 +28,7 @@ import { InventoryManager } from '../arsenal/inventory/inventorySystem';
 import { WorldLootManager, type WorldLootSpawn } from '../world/loot/LootSystem';
 import { BallisticPhysicsEngine, type ProjectileImpactEvent, type WeaponCombatTelemetry } from '../arsenal/weapons/BallisticPhysicsEngine';
 import { GlooWallSystem } from '../combat/GlooWallSystem';
-import {
-  BattleRoyaleMatchSystem,
-  type MatchHUDState,
-  type PlayerEliminationSummary,
-  type ShopItemId
-} from '../combat/BattleRoyaleMatchSystem';
+import { BattleRoyaleMatchSystem, type BotDifficulty, type MatchHUDState, type MatchMode, type PlayerEliminationSummary, type ShopItemId } from '../combat/BattleRoyaleMatchSystem';
 import { GameFeelAudio } from '../audio/GameFeelAudio';
 import { ArsenalSoundEngine } from '../arsenal/audio/soundEngine';
 import { PlayerAvatarSystem } from '../characters/PlayerAvatarSystem';
@@ -46,7 +40,6 @@ import type { POIDefinition } from '../world/locations/poi.data';
 export type WorldLayerKey =
   | 'terrain'
   | 'buildings'
-  | 'roads'
   | 'water'
   | 'vegetation'
   | 'weather';
@@ -121,7 +114,6 @@ export class WorldEngine {
   private readonly chunkStreamer: ChunkStreamer;
   private readonly contentStreamer: WorldContentStreamer;
   private readonly waterSystem: WaterSystem;
-  private readonly infrastructure: InfrastructureSystem;
   private readonly vegetation: VegetationSystem;
   private readonly weatherSystem: WeatherSystem;
   private readonly perfMonitor: PerformanceMonitor;
@@ -191,10 +183,6 @@ export class WorldEngine {
     this.waterSystem = new WaterSystem(this.heightmap, this.quality);
     this.scene.add(this.waterSystem.group);
 
-    this.infrastructure = new InfrastructureSystem(this.heightmap);
-    this.scene.add(this.infrastructure.group);
-    this.physics.setRoadHeightSampler(this.infrastructure.sampleRoadSurfaceHeight);
-
     this.vegetation = new VegetationSystem(this.heightmap, this.quality);
     this.scene.add(this.vegetation.group);
 
@@ -221,6 +209,9 @@ export class WorldEngine {
       this.onSquadAlert?.(msg, tone);
     };
     this.match.onGlooWallBlockedShot = () => {
+      this.gameAudio.playGlooWallImpactThud();
+    };
+    this.glooWalls.onWallBroken = () => {
       this.gameAudio.playGlooWallImpactThud();
     };
     this.match.onBulletWhizz = () => {
@@ -271,7 +262,7 @@ export class WorldEngine {
     );
     this.controller.onGlooWallRequest = () => {
       const ok = this.deploySmartGlooWall();
-      this.onQuickActionToast?.(ok ? 'Smart Gloo Wall deployed!' : 'Gloo Wall regenerating (1/min)...');
+      if (ok) this.onQuickActionToast?.(`Smart Gloo Wall deployed (${this.glooWalls.getActiveCountForOwner('player')}/4 active)`);
     };
     this.controller.onPlaneJumpRequest = () => {
       this.jumpFromMatchPlane();
@@ -308,7 +299,6 @@ export class WorldEngine {
     await this.physics.init();
 
     onProgress?.(68, 'Registering bridge & infrastructure collision decks...');
-    this.physics.addStaticBoxColliders(this.infrastructure.colliders);
 
     onProgress?.(85, 'Streaming 5 km island terrain & 400-Player Squad arenas...');
     this.chunkStreamer.update(0, 0, true);
@@ -372,9 +362,6 @@ export class WorldEngine {
         break;
       case 'buildings':
         this.contentStreamer.group.visible = visible;
-        break;
-      case 'roads':
-        this.infrastructure.group.visible = visible;
         break;
       case 'water':
         this.waterSystem.group.visible = visible;
@@ -936,10 +923,22 @@ export class WorldEngine {
     this.controller.setAutoLockBody(enabled);
   }
 
-  public startBattleRoyaleMatch(): void {
+  public setMatchMode(mode: MatchMode): void {
+    this.match.setMatchMode(mode);
+    this.onMatchHUDUpdate?.(this.match.getHUDState());
+  }
+
+  public setMatchDifficulty(diff: BotDifficulty): void {
+    this.match.setDifficulty(diff);
+    this.onMatchHUDUpdate?.(this.match.getHUDState());
+  }
+
+  public startBattleRoyaleMatch(mode?: MatchMode, difficulty?: BotDifficulty): void {
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    if (mode) this.match.setMatchMode(mode);
+    if (difficulty) this.match.setDifficulty(difficulty);
     this.deathSlowMoTimer = 0;
     this.deathSequenceTriggered = false;
     this.deathSummaryShown = false;
@@ -947,7 +946,7 @@ export class WorldEngine {
     this.setMode('first-person');
     this.controller.setAerialLocked(true);
     this.controller.setKnockedMode(false);
-    this.match.startMatch(this.physics, this.glooWalls);
+    this.match.startMatch(this.physics, this.glooWalls, Date.now(), this.match.getMatchMode(), this.match.getDifficulty());
     this.onMatchHUDUpdate?.(this.match.getHUDState());
   }
 
@@ -996,7 +995,6 @@ export class WorldEngine {
     this.chunkStreamer.dispose();
     this.contentStreamer.dispose();
     this.waterSystem.dispose();
-    this.infrastructure.dispose();
     this.vegetation.dispose();
     this.loot.dispose();
     this.ballistics.dispose();

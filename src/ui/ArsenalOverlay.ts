@@ -231,7 +231,7 @@ export class ArsenalOverlay {
   public updateMatchHUD(hud: MatchHUDState): void {
     this.lastMatch = hud;
 
-    const topHash = `${hud.phase}|${hud.aliveCount}/${hud.totalPlayers}|${hud.aliveSquadsCount}|${hud.playerKills}|${hud.safeZonePhase}|${hud.safeZoneState}|${hud.safeZoneTimerSec}|${hud.killFeed[0]?.text ?? ''}`;
+    const topHash = `${hud.phase}|${hud.matchMode}|${hud.difficulty}|${hud.aliveCount}/${hud.totalPlayers}|${hud.aliveSquadsCount}|${hud.playerKills}|${hud.safeZonePhase}|${hud.safeZoneState}|${hud.safeZoneTimerSec}|${hud.killFeed[0]?.text ?? ''}`;
     if (topHash !== this.lastTopRightHash) {
       this.lastTopRightHash = topHash;
       this.renderTopRight();
@@ -344,8 +344,10 @@ export class ArsenalOverlay {
 
     this.topRightEl.innerHTML = `
       <div style="display:flex;gap:6px;align-items:center;background:rgba(10,15,24,0.88);border:1px solid rgba(148,163,184,0.32);border-radius:8px;padding:5px 10px;font:700 11.5px system-ui,sans-serif;color:#f8fafc;">
+        <span style="color:#fbbf24;font-size:10.5px;">${m.matchMode === 'solo_1v100' ? '1v100' : '4v400'} · ${m.difficulty.toUpperCase()}</span>
+        <span style="color:rgba(148,163,184,0.35);">|</span>
         <span style="color:#94a3b8;">ALIVE</span>
-        <span style="color:#38bdf8;font-size:13px;">${m.aliveCount}/${m.totalPlayers}</span><span style="color:#94a3b8;font-size:10.5px;">(${m.aliveSquadsCount} SQ)</span>
+        <span style="color:#38bdf8;font-size:13px;">${m.aliveCount}/${m.totalPlayers}</span>${m.matchMode === 'squad_4v400' ? `<span style="color:#94a3b8;font-size:10.5px;">(${m.aliveSquadsCount} SQ)</span>` : ''}
         <span style="color:rgba(148,163,184,0.35);">|</span>
         <span style="color:#94a3b8;">KILLS</span>
         <span style="color:#f59e0b;font-size:13px;">${m.playerKills}</span>
@@ -369,11 +371,6 @@ export class ArsenalOverlay {
       ? '<span style="color:#f59e0b;">RELOADING...</span>'
       : `<span style="color:#38bdf8;font-size:14px;">${t.magAmmo}</span><span style="color:#64748b;">/${t.magCapacity}</span>`;
 
-    const regenSub =
-      m.glooRegenRemainingSec > 0
-        ? `<span style="color:#94a3b8;font-size:10px;margin-left:4px;">+${m.glooRegenRemainingSec}s</span>`
-        : '';
-
     this.combatEl.innerHTML = `
       <div style="display:flex;gap:10px;align-items:center;">
         <div style="min-width:90px;">
@@ -383,14 +380,14 @@ export class ArsenalOverlay {
         <div style="width:1px;height:22px;background:rgba(148,163,184,0.25)"></div>
         <div><span style="color:#94a3b8;font-size:10px;">[${this.engine.getActiveWeaponSlot() === 'primary' ? '1' : this.engine.getActiveWeaponSlot() === 'secondary' ? '2' : '3'}] ${t.category ?? 'NONE'} &bull; ${t.scopeZoom}x</span><div>${ammoText}</div></div>
         <div style="width:1px;height:22px;background:rgba(148,163,184,0.25)"></div>
-        <button id="veyra-gloo-btn" style="background:rgba(2,132,199,0.28);border:1px solid #38bdf8;color:#f8fafc;border-radius:7px;padding:5px 10px;font-weight:800;cursor:pointer;" title="Smart Gloo Wall (Tap F) — Regens 1/min">${m.playerGlooWalls}/${m.playerGlooMax} <span style="color:#38bdf8;">G</span>${regenSub}</button>
+        <button id="veyra-gloo-btn" style="background:rgba(2,132,199,0.28);border:1px solid #38bdf8;color:#f8fafc;border-radius:7px;padding:5px 10px;font-weight:800;cursor:pointer;" title="Unlimited Smart Gloo Wall (Tap F) — Max 4 Active (5th replaces 1st)">∞ · ${m.playerGlooWalls}/${m.playerGlooMax} <span style="color:#38bdf8;">G</span></button>
         <button id="veyra-heal-btn" style="background:rgba(22,163,74,0.26);border:1px solid #22c55e;color:#f8fafc;border-radius:7px;padding:5px 9px;font-weight:800;cursor:pointer;" title="Tap Q: Inhaler (+35 HP) while moving, Medkit (+90 HP) when stopped">[Q] ${m.inhalersLeft}i/${m.medkitsLeft}m</button>
       </div>
     `;
 
     this.combatEl.querySelector('#veyra-gloo-btn')?.addEventListener('click', () => {
       const ok = this.engine.deploySmartGlooWall();
-      this.showToast(ok ? 'Smart Gloo Wall deployed!' : 'Gloo Wall regenerating (1/min)...');
+      if (ok) this.showToast(`Smart Gloo Wall deployed (${this.engine.glooWalls.getActiveCountForOwner('player')}/4 active)`);
       this.renderCombatBar();
     });
     this.combatEl.querySelector('#veyra-heal-btn')?.addEventListener('click', () => {

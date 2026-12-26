@@ -31,17 +31,12 @@ export class PhysicsWorld {
   private readonly districtBoxes = new Map<string, ColliderBox[]>();
   private readonly permanentBoxes: ColliderBox[] = [];
   private readonly heightmap: VeyraHeightmap;
-  private roadHeightSampler: ((x: number, z: number) => number | null) | null = null;
   private initialized = false;
   private permanentBoxCount = 0;
   private stuckFrames = 0;
 
   constructor(heightmap: VeyraHeightmap) {
     this.heightmap = heightmap;
-  }
-
-  public setRoadHeightSampler(sampler: (x: number, z: number) => number | null): void {
-    this.roadHeightSampler = sampler;
   }
 
   public async init(): Promise<void> {
@@ -88,9 +83,7 @@ export class PhysicsWorld {
 
   public sampleHardFloor(x: number, z: number): number {
     const terrainY = this.heightmap.getHeight(x, z);
-    const roadY = this.roadHeightSampler ? this.roadHeightSampler(x, z) : null;
-    const floorY = roadY !== null ? Math.max(terrainY, roadY) : terrainY;
-    return Math.max(floorY, WORLD_CONFIG.seaLevel - 1.2);
+    return Math.max(terrainY, WORLD_CONFIG.seaLevel - 1.2);
   }
 
   /**

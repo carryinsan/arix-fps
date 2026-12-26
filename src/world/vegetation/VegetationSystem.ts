@@ -1,12 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  HIGHWAY_LOOPS,
   WORLD_CONFIG,
   type QualitySettings
 } from '../../config/world.config';
 import { POI_DATA } from '../locations/poi.data';
-import { distanceToPolyline, type VeyraHeightmap } from '../terrain/Heightmap';
+import type { VeyraHeightmap } from '../terrain/Heightmap';
 import { SeededNoise } from '../terrain/Noise';
 import { FoliageWind } from './FoliageWind';
 import type { ColliderBox } from '../buildings/ModularKits';
@@ -152,14 +151,7 @@ export class VegetationSystem {
         }
         if (insidePOI) continue;
 
-        let onRoad = false;
-        for (let i = 0; i < HIGHWAY_LOOPS.length; i++) {
-          if (distanceToPolyline(x, z, HIGHWAY_LOOPS[i]).dist < 16) {
-            onRoad = true;
-            break;
-          }
-        }
-        if (onRoad) continue;
+
 
         const scale = 0.78 + h3 * 0.75;
         const rotY = h1 * Math.PI * 2;

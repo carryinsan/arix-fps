@@ -39,7 +39,7 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = label;
   };
 
-  setProgress(10, 'Preparing VEYRA V9.2 — Physical Gunfight & Gloo Shield Edition...');
+  setProgress(10, 'Preparing VEYRA V9.3 — Physical Gunfight & Gloo Shield Edition...');
 
   let hud: ExplorerHUD | null = null;
 
@@ -142,13 +142,60 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  let selectedMatchMode: 'solo_1v100' | 'squad_4v400' = 'squad_4v400';
+  let selectedBotDiff: 'basic' | 'normal' | 'hard' = 'normal';
+
+  const syncMatchLobbyButtons = () => {
+    const modeLabel = selectedMatchMode === 'solo_1v100' ? '1 v 100 SOLO' : '4 v 400 SQUADS';
+    const diffLabel = selectedBotDiff.toUpperCase();
+    const playBtn = document.getElementById('btn-lobby-play');
+    const playSub = document.getElementById('lobby-play-sub');
+    const topPlayBtn = document.getElementById('btn-play-match');
+    if (playBtn) playBtn.textContent = `✈ PLAY ${modeLabel} (${diffLabel})`;
+    if (topPlayBtn) topPlayBtn.textContent = `✈ PLAY ${selectedMatchMode === 'solo_1v100' ? '1v100' : '4v400'} (${diffLabel})`;
+    if (playSub) {
+      playSub.textContent = `${modeLabel} · ${diffLabel} Bots · Unlimited Gloo [F] (Max 4 Active, Destructible) · [Q] Heal`;
+    }
+    document.querySelectorAll<HTMLButtonElement>('[data-match-mode]').forEach((b) => {
+      const act = b.dataset.matchMode === selectedMatchMode;
+      b.classList.toggle('active', act);
+      b.style.background = act ? '#2563eb' : '';
+      b.style.color = act ? '#fff' : '';
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-bot-diff]').forEach((b) => {
+      const act = b.dataset.botDiff === selectedBotDiff;
+      b.classList.toggle('active', act);
+      b.style.background = act ? '#f59e0b' : '';
+      b.style.color = act ? '#0f172a' : '';
+      b.style.fontWeight = act ? '800' : '';
+    });
+  };
+
+  document.querySelectorAll<HTMLButtonElement>('[data-match-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedMatchMode = (btn.dataset.matchMode as 'solo_1v100' | 'squad_4v400') || 'squad_4v400';
+      engine.setMatchMode(selectedMatchMode);
+      syncMatchLobbyButtons();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-bot-diff]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedBotDiff = (btn.dataset.botDiff as 'basic' | 'normal' | 'hard') || 'normal';
+      engine.setMatchDifficulty(selectedBotDiff);
+      syncMatchLobbyButtons();
+    });
+  });
+  syncMatchLobbyButtons();
+
   const launchBattleRoyale = () => {
     engine.gameAudio.unlock();
     gameFeel.hideMatchSummary();
     gameFeel.closeShopModal();
     switchToMode('first-person');
-    engine.startBattleRoyaleMatch();
-    arsenalOverlay.showToast('400-Player Squad BR Launched! Drag/Look 360° in plane · Press ANY KEY to drop!');
+    engine.startBattleRoyaleMatch(selectedMatchMode, selectedBotDiff);
+    const label = selectedMatchMode === 'solo_1v100' ? '1 v 100 Solo' : '4 v 400 Squads';
+    arsenalOverlay.showToast(`${label} (${selectedBotDiff.toUpperCase()}) Launched! Press ANY KEY to drop!`);
   };
 
   gameFeel.onPlayAgain = launchBattleRoyale;

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>VEYRA V9.2 — 400-Player Squad Battle Royale Edition</title>
+    <title>VEYRA V9.3 — 400-Player Squad Battle Royale Edition</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   </head>
   <body>
@@ -13,7 +13,7 @@
     <!-- Loading Overlay -->
     <div id="loading-overlay">
       <div class="loading-box">
-        <div class="brand-kicker" style="color:#fbbf24;">400-PLAYER SQUAD BATTLE ROYALE · VERSION 9.1</div>
+        <div class="brand-kicker" style="color:#fbbf24;">400-PLAYER SQUAD BATTLE ROYALE · VERSION 9.3</div>
         <h1 class="brand-title">VEYRA ISLAND</h1>
         <p class="brand-sub">400 Players (100 Squads of 4) · 3-Tier Distance LOD · Map Shops · Launch Pads</p>
         <div class="progress-track">
@@ -28,7 +28,7 @@
       <div class="lobby-top">
         <div class="lobby-brand">
           <div class="lobby-kicker">400-PLAYER SQUAD BATTLE ROYALE (100 SQUADS)</div>
-          <h1 class="lobby-title">VEYRA <span style="color:#fbbf24;">V9.2</span></h1>
+          <h1 class="lobby-title">VEYRA <span style="color:#fbbf24;">V9.3</span></h1>
         </div>
         <div class="lobby-top-actions">
           <button id="btn-lobby-mute" class="lobby-icon-btn" title="Toggle Music &amp; Sound">🔊 Sound ON</button>
@@ -43,8 +43,19 @@
           <div id="lobby-char-strip" class="lobby-char-strip"></div>
         </div>
         <div class="lobby-play-wrap">
-          <button id="btn-lobby-play" class="lobby-play-btn">✈ PLAY BATTLE ROYALE</button>
-          <div class="lobby-play-sub">400 Players (100 Squads) · [1/2/3] Weapons · [E] Revive / Shop / Launch Pad · [F] Gloo · [Q] Heal</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-bottom:8px;">
+            <div style="display:flex;gap:4px;background:rgba(15,23,42,0.86);padding:4px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);">
+              <button type="button" class="lobby-icon-btn" data-match-mode="solo_1v100" style="padding:5px 10px;font-size:11.5px;">1 v 100 Solo</button>
+              <button type="button" class="lobby-icon-btn active" data-match-mode="squad_4v400" style="padding:5px 10px;font-size:11.5px;background:#2563eb;color:#fff;">4 v 400 Squads</button>
+            </div>
+            <div style="display:flex;gap:4px;background:rgba(15,23,42,0.86);padding:4px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);">
+              <button type="button" class="lobby-icon-btn" data-bot-diff="basic" style="padding:5px 9px;font-size:11.5px;">Basic</button>
+              <button type="button" class="lobby-icon-btn active" data-bot-diff="normal" style="padding:5px 9px;font-size:11.5px;background:#f59e0b;color:#0f172a;font-weight:800;">Normal</button>
+              <button type="button" class="lobby-icon-btn" data-bot-diff="hard" style="padding:5px 9px;font-size:11.5px;">Hard</button>
+            </div>
+          </div>
+          <button id="btn-lobby-play" class="lobby-play-btn">✈ PLAY 4 v 400 (NORMAL)</button>
+          <div id="lobby-play-sub" class="lobby-play-sub">4 v 400 Squads · Unlimited Gloo [F] (Max 4 Active, Destructible) · [Q] Heal · [1/2/3] Weapons</div>
         </div>
       </div>
     </section>
@@ -54,7 +65,7 @@
       <div class="top-brand">
         <span class="brand-dot" style="background:#fbbf24;box-shadow:0 0 10px #f59e0b;"></span>
         <div>
-          <div class="top-title">VEYRA V9.2</div>
+          <div class="top-title">VEYRA V9.3</div>
           <div class="top-meta">400P SQUADS · 100 TEAMS · MAP SHOPS</div>
         </div>
       </div>
@@ -120,7 +131,6 @@
         <div class="layer-toggles">
           <label><input type="checkbox" data-layer="terrain" checked /> Terrain</label>
           <label><input type="checkbox" data-layer="buildings" checked /> Districts & GLBs</label>
-          <label><input type="checkbox" data-layer="roads" checked /> Roads & Rail</label>
           <label><input type="checkbox" data-layer="water" checked /> Water</label>
           <label><input type="checkbox" data-layer="vegetation" checked /> Vegetation</label>
           <label><input type="checkbox" data-layer="weather" checked /> Atmosphere</label>
@@ -161,7 +171,7 @@
       <div id="pointer-lock-prompt" class="lock-prompt">
         <div class="lock-card">
           <h3>Battle Royale Active</h3>
-          <p>Click to lock mouse look and jump into VEYRA V9.2.</p>
+          <p>Click to lock mouse look and jump into VEYRA V9.3.</p>
           <button id="btn-enter-lock" class="btn-primary">Click to Aim &amp; Play</button>
           <button id="btn-back-overview" class="btn-ghost">Return to 3D Lobby</button>
         </div>

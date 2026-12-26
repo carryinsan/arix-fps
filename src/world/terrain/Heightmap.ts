@@ -84,9 +84,16 @@ export class VeyraHeightmap {
     suncoast: { x: 1560, z: 1520, sigma: 1180 }
   };
 
+  /** Natural ground elevation for each POI (precomputed so POIs sit ON normal ground, never in pits). */
+  private readonly poiGroundElevations: number[];
+
   constructor(seed = 202607) {
     this.noise = new SeededNoise(seed);
     this.warpNoise = new SeededNoise(seed + 7919);
+    this.poiGroundElevations = POI_DATA.map((poi) => {
+      const natH = this.computeNaturalHeight(poi.x, poi.z);
+      return Math.max(WORLD_CONFIG.seaLevel + 4.5, natH);
+    });
   }
 
   /** Smooth normalized biome/region weights at any world coordinate (x, z). */
@@ -205,7 +212,8 @@ export class VeyraHeightmap {
    * Master continuous elevation function in metres at world coordinate (x, z).
    * Guaranteed C1-smooth across all chunk boundaries.
    */
-  public getHeight(x: number, z: number): number {
+  /** Raw natural terrain height before POI plateau grading. */
+  public computeNaturalHeight(x: number, z: number): number {
     const mask = this.getIslandMask(x, z);
     if (mask <= 0.0001) {
       // Deep ocean floor
@@ -282,15 +290,26 @@ export class VeyraHeightmap {
       h = h * (1 - qBlend * 0.72) + quarryH * (qBlend * 0.72);
     }
 
-    // Smooth POI site grading so every major location has a solid, buildable terrace
+    return clamp(h, -32, WORLD_CONFIG.maxElevation);
+  }
+
+  /**
+   * Master continuous elevation function in metres at world coordinate (x, z).
+   * Guaranteed C1-smooth across all chunk boundaries.
+   * V9.3.0: Every POI is graded onto a flat plateau at its TRUE natural ground elevation
+   * (never sunk into a pit below surrounding hills!).
+   */
+  public getHeight(x: number, z: number): number {
+    let h = this.computeNaturalHeight(x, z);
+
     for (let i = 0; i < POI_DATA.length; i++) {
       const poi = POI_DATA[i];
       const d = Math.hypot(x - poi.x, z - poi.z);
-      const outerR = poi.flattenRadius * 1.95;
+      const outerR = poi.flattenRadius * 2.05;
       if (d < outerR) {
-        const innerR = poi.flattenRadius * 0.82;
+        const innerR = poi.flattenRadius * 1.12;
         const blend = 1 - smoothstep(innerR, outerR, d);
-        const targetH = poi.targetElevationHint ?? h;
+        const targetH = this.poiGroundElevations[i];
         h = h * (1 - blend) + targetH * blend;
       }
     }

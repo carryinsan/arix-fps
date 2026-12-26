@@ -10,7 +10,6 @@ import {
 } from '../arsenal/weapons/BallisticPhysicsEngine';
 import { WEAPON_CATALOG, getWeaponById } from '../arsenal/weapons/catalog';
 import { VeyraHeightmap } from '../world/terrain/Heightmap';
-import { InfrastructureSystem } from '../world/roads/InfrastructureSystem';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { WORLD_CONFIG } from '../config/world.config';
 
@@ -134,36 +133,10 @@ describe('VEYRA V5.0 — Unified Characters, Weapon Ballistics & Physics Hardeni
     physics.dispose();
   });
 
-  it('enforces solid hard roads (zero sinking), prevents downhill flying, and recovers from collider locks', async () => {
+  it('enforces solid terrain floor (zero sinking), prevents downhill flying, and recovers from collider locks', async () => {
     const heightmap = new VeyraHeightmap();
-    const infra = new InfrastructureSystem(heightmap);
     const physics = new PhysicsWorld(heightmap);
     await physics.init();
-    physics.setRoadHeightSampler((x, z) => infra.sampleRoadSurfaceHeight(x, z));
-
-    // Verify hard road surface sampling at Meridian City highway ring
-    let testedRoadSample = false;
-    for (let x = -400; x <= 400 && !testedRoadSample; x += 15) {
-      for (let z = -400; z <= 400 && !testedRoadSample; z += 15) {
-        const roadY = infra.sampleRoadSurfaceHeight(x, z);
-        if (roadY !== null) {
-          testedRoadSample = true;
-          const terrainY = heightmap.getHeight(x, z);
-          const hardFloor = physics.sampleHardFloor(x, z);
-          expect(hardFloor).toBeGreaterThanOrEqual(roadY - 0.001);
-          expect(hardFloor).toBeGreaterThanOrEqual(terrainY - 0.001);
-
-          // Spawn player on road and step forward 20 frames — must NEVER sink beneath road deck
-          physics.teleportPlayer(x, roadY + 0.05, z);
-          for (let f = 0; f < 20; f++) {
-            const res = physics.movePlayer(0.12, -0.4, 0);
-            const floorHere = physics.sampleHardFloor(res.x, res.z);
-            expect(res.y).toBeGreaterThanOrEqual(floorHere - 0.08);
-          }
-        }
-      }
-    }
-    expect(testedRoadSample).toBe(true);
 
     // Anti-flying downhill test: walk fast down a sloped hillside
     const startX = 620;
@@ -202,6 +175,5 @@ describe('VEYRA V5.0 — Unified Characters, Weapon Ballistics & Physics Hardeni
     expect(unstuck.y).toBeGreaterThanOrEqual(physics.sampleHardFloor(unstuck.x, unstuck.z));
 
     physics.dispose();
-    infra.dispose();
   });
 });
